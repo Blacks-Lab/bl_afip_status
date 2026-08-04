@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="view_res_config_settings_bl_afip_status" model="ir.ui.view">
+        <field name="name">res.config.settings.view.form.bl.afip.status</field>
+        <field name="model">res.config.settings</field>
+        <field name="inherit_id" ref="account.res_config_settings_view_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//block[@id='analytic']" position="before">
+                <block title="BlackLabs - bl_afip_status" id="bl_afip_status">
+                    <setting id="bl_afip_probe_on_sale_order" string="Sondear ARCA al crear orden de venta">
+                        <field name="bl_afip_probe_on_sale_order"/>
+                    </setting>
+                    <setting id="bl_afip_precheck_on_invoice" string="Verificar ARCA antes de pedir CAE">
+                        <field name="bl_afip_precheck_on_invoice"/>
+                    </setting>
+                    <setting id="bl_afip_block_invoice_when_down" string="Bloquear emision cuando ARCA este caido">
+                        <field name="bl_afip_block_invoice_when_down"/>
+                    </setting>
+                    <setting id="bl_afip_probe_ttl_seconds" string="TTL de sondeo (segundos)">
+                        <field name="bl_afip_probe_ttl_seconds"/>
+                    </setting>
+                    <setting id="bl_afip_http_timeout" string="Timeout HTTP (segundos)">
+                        <field name="bl_afip_http_timeout"/>
+                    </setting>
+                </block>
+            </xpath>
+        </field>
+    </record>
+</odoo>
