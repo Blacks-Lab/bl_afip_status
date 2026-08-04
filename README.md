@@ -7,8 +7,7 @@ Módulo de monitoreo del estado de ARCA para facturación electrónica.
 
 ## Instalación replicable
 1. Detener el servidor Odoo.
-2. Actualizar el módulo con el comando canónico de Odoo.
-3. Reiniciar el servidor para asegurar que assets y módulos Python se carguen correctamente.
+2. Reiniciar el servidor para asegurar que assets y módulos Python se carguen correctamente.
 
 No usar reload en caliente para cambios en Python: eso deja el módulo sin cargar los cambios recientes y puede hacer que el indicador quede mudo en la interfaz.# bl_afip_status
 
