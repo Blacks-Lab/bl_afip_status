@@ -1,5 +1,7 @@
 import logging
+import os
 import ssl
+import subprocess
 import time
 from collections import defaultdict
 from datetime import timedelta
@@ -31,6 +33,8 @@ _logger = logging.getLogger(__name__)
 
 # Severidad para agregar el peor estado de todos los servicios.
 LEVEL_SEVERITY = {"ok": 0, "loading": 1, "warning": 2, "error": 3, "down": 4}
+TEST_BLOCK_PARAM = "bl_afip_status.test_block_until"
+BL_AFIP_FIREWALL_SCRIPT = "/usr/local/bin/bl_afip_firewall_block.sh"
 
 
 class _CipherAdapter(HTTPAdapter):
@@ -137,6 +141,49 @@ class BlAfipStatus(models.Model):
         return max(self._get_param("probe_ttl_seconds", 300), 0)
 
     @api.model
+    def _bl_test_block_active(self):
+        """True si hay un bloqueo de prueba vigente. Vencido = no bloqueado."""
+        raw = self.env["ir.config_parameter"].sudo().get_param(TEST_BLOCK_PARAM)
+        if not raw:
+            return False
+        try:
+            until = fields.Datetime.from_string(raw)
+        except Exception:
+            return False
+        return bool(until and until > fields.Datetime.now())
+
+    @api.model
+    def _bl_test_block_info(self):
+        """Datos del bloqueo vigente para el systray y los mensajes."""
+        if not self._bl_test_block_active():
+            return {}
+        params = self.env["ir.config_parameter"].sudo()
+        return {
+            "active": True,
+            "mode": params.get_param("bl_afip_status.test_block_mode", "soft"),
+            "until": params.get_param(TEST_BLOCK_PARAM),
+        }
+
+    @api.model
+    def _bl_test_error(self):
+        """Falla simulada, con la misma firma que una caida real de ARCA."""
+        info = classify_afip_error(
+            RuntimeError("HTTP 503 simulado por el modo de prueba de BlackLabs"),
+            response_excerpt="<h1>Service Unavailable</h1> [SIMULADO - modo de prueba BlackLabs]",
+            http_status=503,
+        )
+        info.update(
+            {
+                "ok": False,
+                "response_excerpt": info.get("excerpt"),
+                "http_status": "503",
+                "response_time": 0.0,
+                "test_mode": True,
+            }
+        )
+        return info
+
+    @api.model
     def _http_timeout(self):
         return max(self._get_param("http_timeout", 8), 1)
 
@@ -199,19 +246,13 @@ class BlAfipStatus(models.Model):
             return url
         return connection.get_afip_ws_url(afip_ws, env_type)
 
-    def _bl_store_response_time(self, result):
-        """Guarda la latencia medida. Corre DESPUES de _register_*, que usa un
-        cursor propio: escribir antes bloquearia la fila desde la transaccion
-        principal y las dos quedarian esperandose (deadlock)."""
-        if "response_time" not in result:
-            return
-        try:
-            self.sudo().write({"response_time": round(result.get("response_time") or 0.0, 3)})
-        except Exception:
-            _logger.exception("bl_afip_status: no se pudo guardar el tiempo de respuesta")
-
     def _do_http_probe(self):
         self.ensure_one()
+        if self._bl_test_block_active():
+            result = self._bl_test_error()
+            result["endpoint"] = self.endpoint or self._bl_resolve_endpoint(self.afip_ws, self.env_type)
+            return result
+
         endpoint = self.endpoint or self._bl_resolve_endpoint(self.afip_ws, self.env_type)
         if not endpoint:
             info = classify_afip_error(UserError("No se pudo determinar el endpoint ARCA"))
@@ -264,6 +305,17 @@ class BlAfipStatus(models.Model):
 
     def _do_dummy_probe(self):
         self.ensure_one()
+        if self._bl_test_block_active():
+            result = self._bl_test_error()
+            result.setdefault(
+                "server_status",
+                {
+                    "app_server_status": "",
+                    "db_server_status": "",
+                    "auth_server_status": "",
+                },
+            )
+            return result
         if self.afip_ws == "wsaa":
             # WSAA no expone FEDummy: solo se puede validar por HTTP.
             result = self._do_http_probe()
@@ -304,7 +356,16 @@ class BlAfipStatus(models.Model):
             )
             return info
 
-    def _apply_failure(self, info, operation=None, journal_id=False, move_id=False, document_type_id=False, degraded=False):
+    def _apply_failure(
+        self,
+        info,
+        operation=None,
+        journal_id=False,
+        move_id=False,
+        document_type_id=False,
+        degraded=False,
+        response_time=None,
+    ):
         self.ensure_one()
         now = fields.Datetime.now()
         previous_state = self.state
@@ -328,6 +389,8 @@ class BlAfipStatus(models.Model):
             "last_operation": operation or "",
             "consecutive_failures": (self.consecutive_failures or 0) + 1,
         }
+        if response_time is not None:
+            values["response_time"] = round(response_time, 3)
         if new_state == "down" and not self.down_since:
             values["down_since"] = now
         if new_state == "error":
@@ -352,6 +415,7 @@ class BlAfipStatus(models.Model):
                 "move_id": move_id or False,
                 "document_type_id": document_type_id or False,
                 "degraded": degraded,
+                "test_mode": bool(info.get("test_mode")),
                 "resolved": False,
             }
         )
@@ -362,7 +426,7 @@ class BlAfipStatus(models.Model):
         if previous_state != new_state:
             self._notify_bus(event="down", downtime=False)
 
-    def _apply_success(self, operation=None, server_status=None):
+    def _apply_success(self, operation=None, server_status=None, response_time=None):
         self.ensure_one()
         previous_state = self.state
         now = fields.Datetime.now()
@@ -379,6 +443,8 @@ class BlAfipStatus(models.Model):
             "last_error_summary": False,
             "last_operation": operation or "",
         }
+        if response_time is not None:
+            values["response_time"] = round(response_time, 3)
         if server_status:
             values.update(
                 {
@@ -425,6 +491,8 @@ class BlAfipStatus(models.Model):
                     "db_server_status": self.db_server_status or "",
                     "auth_server_status": self.auth_server_status or "",
                 },
+                response_time=result.get("response_time"),
+                isolated=False,
             )
         else:
             self._register_failure(
@@ -435,8 +503,9 @@ class BlAfipStatus(models.Model):
                 response_excerpt=result.get("response_excerpt"),
                 http_status=result.get("http_status"),
                 degraded=False,
+                response_time=result.get("response_time"),
+                isolated=False,
             )
-        self._bl_store_response_time(result)
         return result
 
     def _probe_dummy(self):
@@ -448,6 +517,8 @@ class BlAfipStatus(models.Model):
                 self.afip_ws,
                 operation="FEDummy",
                 server_status=result.get("server_status") or {},
+                response_time=result.get("response_time"),
+                isolated=False,
             )
         else:
             self._register_failure(
@@ -458,6 +529,8 @@ class BlAfipStatus(models.Model):
                 response_excerpt=result.get("response_excerpt"),
                 http_status=result.get("http_status"),
                 degraded=False,
+                response_time=result.get("response_time"),
+                isolated=False,
             )
         return result
 
@@ -485,53 +558,89 @@ class BlAfipStatus(models.Model):
         response_excerpt=None,
         http_status=None,
         degraded=False,
+        response_time=None,
+        isolated=True,
     ):
         info = classify_afip_error(error, response_excerpt=response_excerpt, http_status=http_status)
+        if self._bl_test_block_active():
+            info["test_mode"] = True
 
         company_id = company.id if isinstance(company, models.BaseModel) else int(company)
         journal_id = journal.id if journal else False
         move_id = move.id if move else False
         document_type_id = document_type.id if document_type else False
+        values = {
+            "operation": operation,
+            "journal_id": journal_id,
+            "move_id": move_id,
+            "document_type_id": document_type_id,
+            "degraded": degraded,
+            "response_time": response_time,
+        }
 
         try:
-            with odoo.registry(self.env.cr.dbname).cursor() as cr:
-                env = api.Environment(cr, SUPERUSER_ID, {})
-                env_type = env["res.company"]._get_environment_type()
-                status = env["bl.afip.status"]._get_status(company_id, afip_ws, env_type=env_type)
-                status._apply_failure(
-                    info,
-                    operation=operation,
-                    journal_id=journal_id,
-                    move_id=move_id,
-                    document_type_id=document_type_id,
-                    degraded=degraded,
-                )
-                cr.commit()
+            if isolated:
+                with odoo.registry(self.env.cr.dbname).cursor() as cr:
+                    env = api.Environment(cr, SUPERUSER_ID, {})
+                    env_type = env["res.company"]._get_environment_type()
+                    status = env["bl.afip.status"]._get_status(company_id, afip_ws, env_type=env_type)
+                    status._apply_failure(info, **values)
+            else:
+                env_type = self.env["res.company"]._get_environment_type()
+                status = self._get_status(company_id, afip_ws, env_type=env_type)
+                status._apply_failure(info, **values)
         except Exception:
             _logger.exception("No se pudo registrar incidente ARCA sin afectar el flujo")
 
         return info
 
     @api.model
-    def _register_success(self, company, afip_ws, operation=False, server_status=None):
+    def _register_success(
+        self,
+        company,
+        afip_ws,
+        operation=False,
+        server_status=None,
+        response_time=None,
+        isolated=True,
+    ):
         company_id = company.id if isinstance(company, models.BaseModel) else int(company)
+        values = {
+            "operation": operation,
+            "server_status": server_status or {},
+            "response_time": response_time,
+        }
         try:
-            with odoo.registry(self.env.cr.dbname).cursor() as cr:
-                env = api.Environment(cr, SUPERUSER_ID, {})
-                env_type = env["res.company"]._get_environment_type()
-                status = env["bl.afip.status"]._get_status(company_id, afip_ws, env_type=env_type)
-                now = fields.Datetime.now()
-                throttle_seconds = max(status._get_param("success_throttle", 120), 0)
-                if (
-                    status.state == "ok"
-                    and status.last_check
-                    and throttle_seconds
-                    and (now - status.last_check) < timedelta(seconds=throttle_seconds)
-                ):
+            if isolated:
+                with odoo.registry(self.env.cr.dbname).cursor() as cr:
+                    env = api.Environment(cr, SUPERUSER_ID, {})
+                    env_type = env["res.company"]._get_environment_type()
+                    status = env["bl.afip.status"]._get_status(company_id, afip_ws, env_type=env_type)
+                    now = fields.Datetime.now()
+                    throttle_seconds = max(status._get_param("success_throttle", 120), 0)
+                    if (
+                        status.state == "ok"
+                        and status.last_check
+                        and throttle_seconds
+                        and (now - status.last_check) < timedelta(seconds=throttle_seconds)
+                    ):
+                        return True
+                    status._apply_success(**values)
                     return True
-                status._apply_success(operation=operation, server_status=server_status or {})
-                cr.commit()
+
+            env_type = self.env["res.company"]._get_environment_type()
+            status = self._get_status(company_id, afip_ws, env_type=env_type)
+            now = fields.Datetime.now()
+            throttle_seconds = max(status._get_param("success_throttle", 120), 0)
+            if (
+                status.state == "ok"
+                and status.last_check
+                and throttle_seconds
+                and (now - status.last_check) < timedelta(seconds=throttle_seconds)
+            ):
                 return True
+            status._apply_success(**values)
+            return True
         except Exception:
             _logger.exception("No se pudo registrar recuperacion ARCA sin afectar el flujo")
             return False
@@ -583,17 +692,39 @@ class BlAfipStatus(models.Model):
         cron = self.env.ref("bl_afip_status.ir_cron_bl_afip_status_recovery", raise_if_not_found=False)
         if not cron:
             return False
-        active = bool(active)
-        if bool(cron.active) == active:
-            return False
-        vals = {"active": active}
+        if bool(cron.active) == bool(active):
+            return True
+        vals = {"active": bool(active)}
         if active:
             vals["nextcall"] = fields.Datetime.now()
-        cron.sudo().write(vals)
+        try:
+            cron.sudo().write(vals)
+        except Exception:
+            # ir.cron._try_lock usa NOWAIT. La fila puede estar tomada porque el
+            # cron se esta ejecutando, o porque otra transaccion acaba de tocarla.
+            # Se reintenta solo en la proxima verificacion.
+            _logger.warning(
+                "bl_afip_status: no se pudo %s el cron de recuperacion (fila bloqueada). Se reintenta en la proxima verificacion.",
+                "activar" if active else "desactivar",
+            )
+            return False
+        _logger.info("bl_afip_status: cron de verificacion %s", "activado" if active else "desactivado")
         return True
 
     @api.model
     def _cron_check_recovery(self):
+        params = self.env["ir.config_parameter"].sudo()
+        raw = params.get_param(TEST_BLOCK_PARAM)
+        if raw and not self._bl_test_block_active():
+            # El bloqueo de prueba vencio: se levanta solo.
+            if self._get_param("test_block_mode", "soft") == "firewall":
+                try:
+                    self._bl_apply_firewall(False)
+                except Exception:
+                    _logger.exception("bl_afip_status: no se pudo levantar el bloqueo de firewall vencido")
+            params.set_param(TEST_BLOCK_PARAM, "")
+            _logger.info("bl_afip_status: MODO PRUEBA vencido y levantado automaticamente")
+
         down_statuses = self.sudo().search([("state", "=", "down")])
         if not down_statuses:
             self._set_cron_active(False)
@@ -630,7 +761,10 @@ class BlAfipStatus(models.Model):
                     http_status=dummy_result.get("http_status"),
                 )
 
-        if not self.search_count([("state", "=", "down")]):
+        # Reevaluacion final desde la transaccion del cron: el cursor secundario
+        # de _apply_success no puede tocar ir_cron mientras el job corre (la fila
+        # esta tomada por el runner), asi que el apagado se decide aca.
+        if not self.sudo().search_count([("state", "=", "down")]):
             self._set_cron_active(False)
 
     def _notify_bus(self, event, downtime=False):
@@ -664,6 +798,10 @@ class BlAfipStatus(models.Model):
     def _systray_payload(self):
         statuses = self.sudo().search([("company_id", "in", self.env.companies.ids)])
         state_labels = dict(self._fields["state"]._description_selection(self.env))
+        test_mode_enabled = self._get_param("test_mode_enabled", False)
+        test_info = self._bl_test_block_info()
+        test_mode = test_info.get("mode") or self._get_param("test_block_mode", "soft")
+        test_until = test_info.get("until") or ""
         level = "ok" if statuses else "loading"
         worst = self.browse()
         services = []
@@ -706,6 +844,8 @@ class BlAfipStatus(models.Model):
             title = _("Verificando ARCA")
             message = _("Todavia no hay servicios ARCA verificados.")
             app = db = auth = checked = ""
+        if test_info.get("active"):
+            message = _("MODO PRUEBA (%s) - vence %s\n%s") % (test_mode, test_until or "-", message)
         return {
             "visible": True,
             "level": level,
@@ -717,6 +857,11 @@ class BlAfipStatus(models.Model):
             "checked_at": checked,
             "services": services,
             "can_manage": self.env.user.has_group("account.group_account_manager"),
+            "can_test": self.env.user.has_group("base.group_system"),
+            "test_mode_enabled": test_mode_enabled,
+            "test_block_active": bool(test_info.get("active")),
+            "test_block_mode": test_mode,
+            "test_block_until": test_until,
         }
 
     @api.model
@@ -728,6 +873,80 @@ class BlAfipStatus(models.Model):
     @api.model
     def probe_now(self):
         self._probe_if_stale(companies=self.env.companies, ttl=0)
+        return self._systray_payload()
+
+    @api.model
+    def _bl_apply_firewall(self, blocked):
+        action = "block" if blocked else "unblock"
+        if not os.path.exists(BL_AFIP_FIREWALL_SCRIPT):
+            raise UserError(
+                _("No se encontro el script %s. Instalalo en el servidor para usar el modo firewall.")
+                % BL_AFIP_FIREWALL_SCRIPT
+            )
+        try:
+            subprocess.run(
+                ["sudo", BL_AFIP_FIREWALL_SCRIPT, action],
+                check=True,
+                capture_output=True,
+                text=True,
+                timeout=20,
+            )
+        except FileNotFoundError as error:
+            raise UserError(
+                _("No se encontro el script %s. Instalalo en el servidor para usar el modo firewall.")
+                % BL_AFIP_FIREWALL_SCRIPT
+            ) from error
+        except subprocess.TimeoutExpired as error:
+            raise UserError(
+                _("Timeout al aplicar el bloqueo por firewall. Revisa la conectividad y los permisos de sudo.")
+            ) from error
+        except subprocess.CalledProcessError as error:
+            detail = (error.stderr or error.stdout or "").strip()[:300]
+            raise UserError(
+                _("No se pudo aplicar el bloqueo por firewall (%s): %s") % (action, detail)
+            ) from error
+
+    @api.model
+    def bl_toggle_test_block(self, blocked=None):
+        """Activa o desactiva el bloqueo de prueba. Solo administrador.
+
+        `blocked` es el estado deseado, no un flip.
+        """
+        if not self.env.user.has_group("base.group_system"):
+            raise UserError(_("Solo un administrador puede simular una caida de ARCA."))
+        if not self._get_param("test_mode_enabled", False):
+            raise UserError(_("El modo de prueba esta deshabilitado. Activalo en Ajustes antes de usarlo."))
+
+        params = self.env["ir.config_parameter"].sudo()
+        currently_blocked = self._bl_test_block_active()
+        target_blocked = (not currently_blocked) if blocked is None else bool(blocked)
+
+        # Idempotencia: si ya esta en el estado pedido, no cambia nada.
+        if target_blocked == currently_blocked:
+            return self._systray_payload()
+
+        mode = self._get_param("test_block_mode", "soft")
+
+        if mode == "firewall":
+            self._bl_apply_firewall(target_blocked)
+
+        if target_blocked:
+            minutes = self._get_param("test_block_minutes", 15) or 15
+            until = fields.Datetime.now() + timedelta(minutes=minutes)
+            params.set_param(TEST_BLOCK_PARAM, fields.Datetime.to_string(until))
+            _logger.info(
+                "bl_afip_status: MODO PRUEBA ACTIVADO (%s) por %s hasta %s",
+                mode,
+                self.env.user.login,
+                until,
+            )
+        else:
+            params.set_param(TEST_BLOCK_PARAM, "")
+            _logger.info("bl_afip_status: MODO PRUEBA DESACTIVADO por %s", self.env.user.login)
+
+        self._ensure_statuses()
+        for status in self.sudo().search([]):
+            status._probe_http(persist=True)
         return self._systray_payload()
 
     def action_probe_http(self):

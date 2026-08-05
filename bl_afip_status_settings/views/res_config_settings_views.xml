@@ -7,6 +7,7 @@
         <field name="inherit_id" ref="bl_afip_status.view_res_config_settings_bl_afip_status"/>
         <field name="arch" type="xml">
             <xpath expr="//block[@id='bl_afip_status_block']" position="replace"/>
+            <xpath expr="//block[@id='bl_afip_status_test_block']" position="replace"/>
         </field>
     </record>
 
@@ -17,6 +18,10 @@
         <field name="inherit_id" ref="base_setup.res_config_settings_view_form"/>
         <field name="arch" type="xml">
             <xpath expr="//app[@name='blacklabs_settings']" position="inside">
+                <!-- DEUDA TECNICA: esta copia debe mantenerse sincronizada con
+                     bl_afip_status/views/res_config_settings_views.xml. Si se
+                     agrega un setting nuevo en los bloques originales, hay que
+                     replicarlo aqui. -->
                 <block title="Modulo: Estado ARCA" id="bl_afip_status_block_blacklabs">
                     <setting id="bl_afip_probe_on_sale_order_blacklabs" string="Sondear ARCA al crear orden de venta">
                         <field name="bl_afip_probe_on_sale_order"/>
@@ -32,6 +37,17 @@
                     </setting>
                     <setting id="bl_afip_http_timeout_blacklabs" string="Timeout HTTP (segundos)">
                         <field name="bl_afip_http_timeout"/>
+                    </setting>
+                </block>
+                <block title="Modulo: Estado ARCA - modo de prueba" id="bl_afip_status_test_block_blacklabs">
+                    <setting id="bl_afip_test_mode_enabled" string="Habilitar modo de prueba (simulacion de caida)" help="Habilita el boton de bloqueo en la barra superior para simular una caida de ARCA. Solo lo ve el administrador del sistema.">
+                        <field name="bl_afip_test_mode_enabled"/>
+                    </setting>
+                    <setting id="bl_afip_test_block_mode" string="Modo de simulacion" invisible="not bl_afip_test_mode_enabled" help="soft no toca la red. firewall corta el trafico real hacia ARCA y requiere el script instalado en el servidor.">
+                        <field name="bl_afip_test_block_mode"/>
+                    </setting>
+                    <setting id="bl_afip_test_block_minutes" string="Minutos hasta el desbloqueo automatico" invisible="not bl_afip_test_mode_enabled">
+                        <field name="bl_afip_test_block_minutes"/>
                     </setting>
                 </block>
             </xpath>

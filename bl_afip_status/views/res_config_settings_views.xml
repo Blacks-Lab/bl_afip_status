@@ -23,6 +23,30 @@
                         <field name="bl_afip_http_timeout"/>
                     </setting>
                 </block>
+                <block title="BlackLabs - Estado ARCA: modo de prueba" id="bl_afip_status_test_block">
+                    <setting
+                        id="bl_afip_test_mode_enabled"
+                        string="Habilitar modo de prueba (simulacion de caida)"
+                        help="Habilita el boton de bloqueo en la barra superior para simular una caida de ARCA. Solo lo ve el administrador del sistema."
+                    >
+                        <field name="bl_afip_test_mode_enabled"/>
+                    </setting>
+                    <setting
+                        id="bl_afip_test_block_mode"
+                        string="Modo de simulacion"
+                        invisible="not bl_afip_test_mode_enabled"
+                        help="soft no toca la red. firewall corta el trafico real hacia ARCA y requiere el script instalado en el servidor."
+                    >
+                        <field name="bl_afip_test_block_mode"/>
+                    </setting>
+                    <setting
+                        id="bl_afip_test_block_minutes"
+                        string="Minutos hasta el desbloqueo automatico"
+                        invisible="not bl_afip_test_mode_enabled"
+                    >
+                        <field name="bl_afip_test_block_minutes"/>
+                    </setting>
+                </block>
             </xpath>
         </field>
     </record>

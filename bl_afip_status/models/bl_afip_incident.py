@@ -50,6 +50,7 @@ class BlAfipIncident(models.Model):
     move_id = fields.Many2one("account.move", string="Comprobante", index=True)
     document_type_id = fields.Many2one("l10n_latam.document.type", string="Tipo de comprobante")
     degraded = fields.Boolean(string="Modo degradado")
+    test_mode = fields.Boolean(string="Simulacion de prueba", readonly=True, index=True)
     resolved = fields.Boolean(default=False, index=True)
     resolved_at = fields.Datetime(string="Resuelto el")
     downtime_seconds = fields.Integer(string="Duracion en segundos")

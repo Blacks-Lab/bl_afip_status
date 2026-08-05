@@ -3,6 +3,17 @@
 
     <t t-name="bl_afip_status.SystrayItem">
         <div t-if="state.visible" class="o_bl_afip_systray d-flex align-items-center" t-ref="root">
+            <button
+                t-if="showTestButton"
+                type="button"
+                class="btn bl-afip-block-btn"
+                t-att-class="testButtonClass"
+                t-att-disabled="state.loading"
+                t-on-click.stop="toggleTestBlock"
+            >
+                <span t-esc="testButtonLabel"/>
+            </button>
+
             <div class="bl-afip-top-chip-wrap d-flex flex-column justify-content-center">
                 <button
                     type="button"

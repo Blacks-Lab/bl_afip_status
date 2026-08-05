@@ -27,6 +27,8 @@ class AccountMove(models.Model):
             )
 
         try:
+            if status_model._bl_test_block_active() and status_model._get_param("test_block_mode", "soft") == "soft":
+                raise RuntimeError("HTTP 503 simulado por el modo de prueba de BlackLabs")
             return super().do_pyafipws_request_cae()
         except UserError as error:
             move = self._bl_afip_first_move_with_ws()

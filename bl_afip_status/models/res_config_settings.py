@@ -29,3 +29,19 @@ class ResConfigSettings(models.TransientModel):
         config_parameter="bl_afip_status.http_timeout",
         default=8,
     )
+    bl_afip_test_mode_enabled = fields.Boolean(
+        string="Habilitar modo de prueba de caida ARCA",
+        config_parameter="bl_afip_status.test_mode_enabled",
+        default=False,
+    )
+    bl_afip_test_block_mode = fields.Selection(
+        [("soft", "soft"), ("firewall", "firewall")],
+        string="Modo de bloqueo de prueba",
+        config_parameter="bl_afip_status.test_block_mode",
+        default="soft",
+    )
+    bl_afip_test_block_minutes = fields.Integer(
+        string="Expiracion automatica (minutos)",
+        config_parameter="bl_afip_status.test_block_minutes",
+        default=15,
+    )

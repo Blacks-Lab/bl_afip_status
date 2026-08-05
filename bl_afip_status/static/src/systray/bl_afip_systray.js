@@ -41,6 +41,11 @@ export class BlAfipStatusSystray extends Component {
             auth_status: "",
             checked_at: "",
             services: [],
+            can_test: false,
+            test_mode_enabled: false,
+            test_block_active: false,
+            test_block_mode: "soft",
+            test_block_until: "",
             open: false,
             loading: true,
         });
@@ -98,7 +103,30 @@ export class BlAfipStatusSystray extends Component {
         const db = this.state.db_status || "-";
         const auth = this.state.auth_status || "-";
         const checked = this.state.checked_at || "-";
-        return `${this.state.title}\n${this.state.message}\nApp/DB/Auth: ${app}/${db}/${auth}\n${checked}`;
+        const testLine = this.state.test_block_active
+            ? `MODO PRUEBA (${this.state.test_block_mode || "soft"}) - vence ${this.state.test_block_until || "-"}\n`
+            : "";
+        const message = this.state.message || "";
+        const baseMessage = message.startsWith("MODO PRUEBA")
+            ? message.split("\n").slice(1).join("\n") || message
+            : message;
+        return `${testLine}${this.state.title}\n${baseMessage}\nApp/DB/Auth: ${app}/${db}/${auth}\n${checked}`;
+    }
+
+    get showTestButton() {
+        return this.state.test_mode_enabled && this.state.can_test;
+    }
+
+    get testButtonClass() {
+        return this.state.test_block_active ? "bl-afip-block-btn-on" : "bl-afip-block-btn-off";
+    }
+
+    get testButtonLabel() {
+        const mode = this.state.test_block_mode || "soft";
+        if (mode === "firewall") {
+            return this.state.test_block_active ? _t("FW BLOQ") : _t("FW REAL");
+        }
+        return this.state.test_block_active ? _t("ARCA BLOQ") : _t("ARCA REAL");
     }
 
     chipClassFor(level) {
@@ -139,6 +167,11 @@ export class BlAfipStatusSystray extends Component {
         this.state.auth_status = data.auth_status || "";
         this.state.checked_at = data.checked_at || "";
         this.state.services = data.services || [];
+        this.state.can_test = Boolean(data.can_test);
+        this.state.test_mode_enabled = Boolean(data.test_mode_enabled);
+        this.state.test_block_active = Boolean(data.test_block_active);
+        this.state.test_block_mode = data.test_block_mode || "soft";
+        this.state.test_block_until = data.test_block_until || "";
         this._schedulePoll();
     }
 
@@ -194,6 +227,29 @@ export class BlAfipStatusSystray extends Component {
             );
         } catch (error) {
             console.warn("bl_afip_status: fallo la verificacion manual", error);
+        } finally {
+            this.state.loading = false;
+        }
+    }
+
+    async toggleTestBlock() {
+        this.state.loading = true;
+        try {
+            const target = !this.state.test_block_active;
+            const data = await this.orm.call("bl.afip.status", "bl_toggle_test_block", [], { blocked: target });
+            this._apply(data);
+            this.notification.add(
+                this.state.test_block_active
+                    ? _t("Simulacion de caida ARCA activada.")
+                    : _t("Simulacion de caida ARCA desactivada."),
+                { type: this.state.test_block_active ? "warning" : "success" }
+            );
+        } catch (error) {
+            console.warn("bl_afip_status: fallo el toggle de simulacion", error);
+            this.notification.add(_t("No se pudo cambiar el modo de prueba de ARCA."), {
+                type: "danger",
+                title: _t("Error de simulacion"),
+            });
         } finally {
             this.state.loading = false;
         }

@@ -81,10 +81,29 @@
                 <field name="error_type"/>
                 <field name="http_status"/>
                 <field name="degraded"/>
+                <field name="test_mode"/>
                 <field name="resolved"/>
                 <field name="resolved_at"/>
                 <field name="downtime_display"/>
             </list>
+        </field>
+    </record>
+
+    <record id="view_bl_afip_incident_search" model="ir.ui.view">
+        <field name="name">bl.afip.incident.search</field>
+        <field name="model">bl.afip.incident</field>
+        <field name="arch" type="xml">
+            <search>
+                <field name="company_id"/>
+                <field name="afip_ws"/>
+                <field name="error_type"/>
+                <filter name="filter_without_test_mode"
+                        string="Sin simulaciones"
+                        domain="[('test_mode', '=', False)]"/>
+                <filter name="filter_only_test_mode"
+                        string="Solo simulaciones"
+                        domain="[('test_mode', '=', True)]"/>
+            </search>
         </field>
     </record>
 
@@ -109,6 +128,7 @@
                             <field name="error_type"/>
                             <field name="error_summary"/>
                             <field name="degraded"/>
+                            <field name="test_mode"/>
                             <field name="resolved"/>
                             <field name="resolved_at"/>
                             <field name="downtime_seconds"/>
@@ -140,6 +160,7 @@
         <field name="name">ARCA - Incidentes</field>
         <field name="res_model">bl.afip.incident</field>
         <field name="view_mode">list,form</field>
+        <field name="search_view_id" ref="view_bl_afip_incident_search"/>
         <field name="help" type="html">
             <p>Historial de incidentes de conectividad y disponibilidad con ARCA.</p>
         </field>

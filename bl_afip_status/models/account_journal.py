@@ -16,6 +16,8 @@ class AccountJournal(models.Model):
 
         status_model = self.env["bl.afip.status"]
         try:
+            if status_model._bl_test_block_active() and status_model._get_param("test_block_mode", "soft") == "soft":
+                raise RuntimeError("HTTP 503 simulado por el modo de prueba de BlackLabs")
             result = super().get_pyafipws_last_invoice(document_type)
         except Exception as error:
             fallback = self._bl_afip_local_last_invoice(document_type)
