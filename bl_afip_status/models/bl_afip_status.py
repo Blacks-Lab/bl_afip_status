@@ -1,5 +1,6 @@
 import logging
 import ssl
+import time
 from collections import defaultdict
 from datetime import timedelta
 
@@ -83,6 +84,7 @@ class BlAfipStatus(models.Model):
     app_server_status = fields.Char(readonly=True)
     db_server_status = fields.Char(readonly=True)
     auth_server_status = fields.Char(readonly=True)
+    response_time = fields.Float(string="Tiempo de respuesta (s)", digits=(10, 3), readonly=True)
     incident_ids = fields.One2many("bl.afip.incident", "status_id")
     incident_count = fields.Integer(compute="_compute_incident_count")
 
@@ -154,7 +156,7 @@ class BlAfipStatus(models.Model):
         status = self.sudo().search(self._status_domain(company.id, afip_ws, env_type), limit=1)
         if status:
             return status
-        endpoint = self.env["afipws.connection"].get_afip_ws_url(afip_ws, env_type)
+        endpoint = self._bl_resolve_endpoint(afip_ws, env_type)
         return self.sudo().create(
             {
                 "company_id": company.id,
@@ -179,11 +181,38 @@ class BlAfipStatus(models.Model):
         statuses = self.browse()
         for journal in self._fe_journals(companies=companies):
             statuses |= self._get_status(journal.company_id, journal.afip_ws)
+        # WSAA autentica a todos los webservices: si se cae no hay token y no
+        # se puede facturar aunque WSFE responda. Se monitorea por compania.
+        for company in statuses.mapped("company_id"):
+            statuses |= self._get_status(company, "wsaa")
         return statuses
+
+    @api.model
+    def _bl_resolve_endpoint(self, afip_ws, env_type):
+        """WSAA no esta en el mapa de webservices de negocio: su URL sale de
+        get_afip_login_url y hay que pedirle el WSDL explicitamente."""
+        connection = self.env["afipws.connection"].sudo()
+        if afip_ws == "wsaa":
+            url = connection.get_afip_login_url(env_type)
+            if url and "?" not in url:
+                url = "%s?wsdl" % url
+            return url
+        return connection.get_afip_ws_url(afip_ws, env_type)
+
+    def _bl_store_response_time(self, result):
+        """Guarda la latencia medida. Corre DESPUES de _register_*, que usa un
+        cursor propio: escribir antes bloquearia la fila desde la transaccion
+        principal y las dos quedarian esperandose (deadlock)."""
+        if "response_time" not in result:
+            return
+        try:
+            self.sudo().write({"response_time": round(result.get("response_time") or 0.0, 3)})
+        except Exception:
+            _logger.exception("bl_afip_status: no se pudo guardar el tiempo de respuesta")
 
     def _do_http_probe(self):
         self.ensure_one()
-        endpoint = self.endpoint or self.env["afipws.connection"].get_afip_ws_url(self.afip_ws, self.env_type)
+        endpoint = self.endpoint or self._bl_resolve_endpoint(self.afip_ws, self.env_type)
         if not endpoint:
             info = classify_afip_error(UserError("No se pudo determinar el endpoint ARCA"))
             info.update({"ok": False, "response_excerpt": "", "http_status": False, "endpoint": False})
@@ -194,8 +223,11 @@ class BlAfipStatus(models.Model):
 
         response_excerpt = ""
         http_status = False
+        started = time.monotonic()
+        elapsed = 0.0
         try:
             response = session.get(endpoint, timeout=self._http_timeout())
+            elapsed = time.monotonic() - started
             http_status = response.status_code
             response_excerpt = (response.text or "")[:2000]
             lower_excerpt = response_excerpt.lower()
@@ -206,6 +238,7 @@ class BlAfipStatus(models.Model):
                     "response_excerpt": response_excerpt,
                     "http_status": str(response.status_code),
                     "endpoint": endpoint,
+                    "response_time": elapsed,
                 }
             info = classify_afip_error(
                 RuntimeError(f"HTTP {response.status_code} al consultar endpoint ARCA"),
@@ -218,18 +251,27 @@ class BlAfipStatus(models.Model):
                     "response_excerpt": response_excerpt,
                     "http_status": str(response.status_code),
                     "endpoint": endpoint,
+                    "response_time": elapsed,
                 }
             )
             return info
         except Exception as error:
             info = classify_afip_error(error, response_excerpt=response_excerpt, http_status=http_status)
-            info.update({"ok": False, "response_excerpt": response_excerpt, "http_status": info.get("http_status"), "endpoint": endpoint})
+            info.update({"ok": False, "response_excerpt": response_excerpt, "http_status": info.get("http_status"), "endpoint": endpoint, "response_time": time.monotonic() - started})
             return info
         finally:
             session.close()
 
     def _do_dummy_probe(self):
         self.ensure_one()
+        if self.afip_ws == "wsaa":
+            # WSAA no expone FEDummy: solo se puede validar por HTTP.
+            result = self._do_http_probe()
+            result.setdefault(
+                "server_status",
+                {"app_server_status": "", "db_server_status": "", "auth_server_status": ""},
+            )
+            return result
         try:
             ws = self.company_id.get_connection(self.afip_ws).connect()
             ws.Dummy()
@@ -394,6 +436,7 @@ class BlAfipStatus(models.Model):
                 http_status=result.get("http_status"),
                 degraded=False,
             )
+        self._bl_store_response_time(result)
         return result
 
     def _probe_dummy(self):
@@ -607,6 +650,9 @@ class BlAfipStatus(models.Model):
         if self.state == "ok":
             servers = [self.app_server_status, self.db_server_status, self.auth_server_status]
             if any(value and value != "OK" for value in servers):
+                return "warning"
+            threshold = self._get_param("slow_threshold_seconds", 5)
+            if threshold and self.response_time and self.response_time > threshold:
                 return "warning"
             return "ok"
         if self.state == "down":

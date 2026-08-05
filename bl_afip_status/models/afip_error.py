@@ -38,6 +38,15 @@ def _clip(value, max_size):
     return value[:max_size] if len(value) > max_size else value
 
 
+# Mensajes por codigo HTTP, mas precisos que el generico del tipo de error.
+HTTP_MESSAGES = {
+    500: "ARCA respondio con un error interno de su servidor (HTTP 500). Reintenta en unos minutos.",
+    502: "El servidor de ARCA no esta disponible (HTTP 502, Bad Gateway). Reintenta en unos minutos.",
+    503: "ARCA esta fuera de servicio o en mantenimiento (HTTP 503). Reintenta en unos minutos.",
+    504: "ARCA no respondio a tiempo a traves de su gateway (HTTP 504). El servicio esta saturado.",
+}
+
+
 def classify_afip_error(error, response_excerpt=None, http_status=None):
     message = _to_text(error)
     lower_message = message.lower()
@@ -111,10 +120,11 @@ def classify_afip_error(error, response_excerpt=None, http_status=None):
 
     summary_source = message or excerpt or "Error sin detalle"
     summary = re.sub(r"\s+", " ", summary_source).strip()[:255]
+    user_message = HTTP_MESSAGES.get(normalized_status) or MESSAGES[error_type]
 
     return {
         "error_type": error_type,
-        "message": MESSAGES[error_type],
+        "message": user_message,
         "summary": summary,
         "excerpt": excerpt,
         "http_status": str(normalized_status) if normalized_status is not None else (str(http_status) if http_status else False),

@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="view_res_config_settings_bl_afip_status_remove_native" model="ir.ui.view">
+        <field name="name">res.config.settings.view.form.bl.afip.status.remove.native</field>
+        <field name="model">res.config.settings</field>
+        <field name="priority" eval="200"/>
+        <field name="inherit_id" ref="bl_afip_status.view_res_config_settings_bl_afip_status"/>
+        <field name="arch" type="xml">
+            <xpath expr="//block[@id='bl_afip_status_block']" position="replace"/>
+        </field>
+    </record>
+
+    <record id="view_res_config_settings_bl_afip_status_bridge" model="ir.ui.view">
+        <field name="name">res.config.settings.view.form.bl.afip.status.bridge</field>
+        <field name="model">res.config.settings</field>
+        <field name="priority" eval="200"/>
+        <field name="inherit_id" ref="base_setup.res_config_settings_view_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//app[@name='blacklabs_settings']" position="inside">
+                <block title="Modulo: Estado ARCA" id="bl_afip_status_block_blacklabs">
+                    <setting id="bl_afip_probe_on_sale_order_blacklabs" string="Sondear ARCA al crear orden de venta">
+                        <field name="bl_afip_probe_on_sale_order"/>
+                    </setting>
+                    <setting id="bl_afip_precheck_on_invoice_blacklabs" string="Verificar ARCA antes de pedir CAE">
+                        <field name="bl_afip_precheck_on_invoice"/>
+                    </setting>
+                    <setting id="bl_afip_block_invoice_when_down_blacklabs" string="Bloquear emision cuando ARCA este caido">
+                        <field name="bl_afip_block_invoice_when_down"/>
+                    </setting>
+                    <setting id="bl_afip_probe_ttl_seconds_blacklabs" string="TTL de sondeo (segundos)">
+                        <field name="bl_afip_probe_ttl_seconds"/>
+                    </setting>
+                    <setting id="bl_afip_http_timeout_blacklabs" string="Timeout HTTP (segundos)">
+                        <field name="bl_afip_http_timeout"/>
+                    </setting>
+                </block>
+            </xpath>
+        </field>
+    </record>
+</odoo>
