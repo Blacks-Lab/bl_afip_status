@@ -8,6 +8,7 @@ from datetime import timedelta
 
 import odoo
 import requests
+from psycopg2 import errors as pg_errors
 from requests.adapters import HTTPAdapter
 from urllib3 import PoolManager
 
@@ -35,6 +36,9 @@ _logger = logging.getLogger(__name__)
 LEVEL_SEVERITY = {"ok": 0, "loading": 1, "warning": 2, "error": 3, "down": 4}
 TEST_BLOCK_PARAM = "bl_afip_status.test_block_until"
 BL_AFIP_FIREWALL_SCRIPT = "/usr/local/bin/bl_afip_firewall_block.sh"
+# Tope de espera de un bloqueo en el cursor aparte que registra el estado. Si algo lo traba, ese
+# registro se pierde (queda en el log) pero el pedido sigue: nunca un proceso colgado 20 minutos.
+ISOLATED_LOCK_TIMEOUT = "5s"
 
 
 class _CipherAdapter(HTTPAdapter):
@@ -546,6 +550,40 @@ class BlAfipStatus(models.Model):
         return results
 
     @api.model
+    def _bl_isolated_row_free(self, caller, company_id, afip_ws, env_type):
+        """Dice si el cursor aparte (`self`) puede tocar la fila de estado sin esperar al pedido.
+
+        `caller` es el modelo en el cursor del pedido que registra. Devuelve False cuando el pedido
+        creó o modificó la fila y todavía no lo confirmó: tocarla desde el cursor aparte es esperar
+        a una transacción que a su vez espera a ese cursor, y el proceso queda colgado hasta que
+        Odoo lo mata (limit_time_real). En ese caso se registra en la transacción del pedido.
+        MEDIDO el 2026-12-07 en una base nueva: el chequeo previo al primer ticket fiscal crea la
+        fila, el cursor aparte intenta crearla otra vez y espera; el pedido quedó 20 minutos
+        colgado, el punto de venta pasó a «Funcionalidad limitada» y el ticket no se guardó.
+        """
+        domain = self._status_domain(company_id, afip_ws, env_type)
+        status = self.search(domain, limit=1)
+        if not status:
+            # Si el pedido ve una fila que este cursor no ve, la creó él y no la confirmó.
+            try:
+                return not caller.sudo().search(domain, limit=1)
+            except Exception:
+                # Transacción del pedido inutilizable: decide el tope de espera del cursor aparte.
+                return True
+        try:
+            with self.env.cr.savepoint(flush=False):
+                self.env.cr.execute(
+                    "SELECT id FROM bl_afip_status WHERE id = %s FOR UPDATE NOWAIT",
+                    (status.id,),
+                    log_exceptions=False,
+                )
+        except pg_errors.LockNotAvailable:
+            # Fila modificada por una transacción sin confirmar: si es la del pedido, esperarla
+            # sería el mismo autobloqueo.
+            return False
+        return True
+
+    @api.model
     def _register_failure(
         self,
         company,
@@ -581,14 +619,17 @@ class BlAfipStatus(models.Model):
         try:
             if isolated:
                 with odoo.registry(self.env.cr.dbname).cursor() as cr:
+                    cr.execute("SET LOCAL lock_timeout = %s", (ISOLATED_LOCK_TIMEOUT,))
                     env = api.Environment(cr, SUPERUSER_ID, {})
                     env_type = env["res.company"]._get_environment_type()
-                    status = env["bl.afip.status"]._get_status(company_id, afip_ws, env_type=env_type)
-                    status._apply_failure(info, **values)
-            else:
-                env_type = self.env["res.company"]._get_environment_type()
-                status = self._get_status(company_id, afip_ws, env_type=env_type)
-                status._apply_failure(info, **values)
+                    isolated_model = env["bl.afip.status"]
+                    if isolated_model._bl_isolated_row_free(self, company_id, afip_ws, env_type):
+                        status = isolated_model._get_status(company_id, afip_ws, env_type=env_type)
+                        status._apply_failure(info, **values)
+                        return info
+            env_type = self.env["res.company"]._get_environment_type()
+            status = self._get_status(company_id, afip_ws, env_type=env_type)
+            status._apply_failure(info, **values)
         except Exception:
             _logger.exception("No se pudo registrar incidente ARCA sin afectar el flujo")
 
@@ -613,20 +654,23 @@ class BlAfipStatus(models.Model):
         try:
             if isolated:
                 with odoo.registry(self.env.cr.dbname).cursor() as cr:
+                    cr.execute("SET LOCAL lock_timeout = %s", (ISOLATED_LOCK_TIMEOUT,))
                     env = api.Environment(cr, SUPERUSER_ID, {})
                     env_type = env["res.company"]._get_environment_type()
-                    status = env["bl.afip.status"]._get_status(company_id, afip_ws, env_type=env_type)
-                    now = fields.Datetime.now()
-                    throttle_seconds = max(status._get_param("success_throttle", 120), 0)
-                    if (
-                        status.state == "ok"
-                        and status.last_check
-                        and throttle_seconds
-                        and (now - status.last_check) < timedelta(seconds=throttle_seconds)
-                    ):
+                    isolated_model = env["bl.afip.status"]
+                    if isolated_model._bl_isolated_row_free(self, company_id, afip_ws, env_type):
+                        status = isolated_model._get_status(company_id, afip_ws, env_type=env_type)
+                        now = fields.Datetime.now()
+                        throttle_seconds = max(status._get_param("success_throttle", 120), 0)
+                        if (
+                            status.state == "ok"
+                            and status.last_check
+                            and throttle_seconds
+                            and (now - status.last_check) < timedelta(seconds=throttle_seconds)
+                        ):
+                            return True
+                        status._apply_success(**values)
                         return True
-                    status._apply_success(**values)
-                    return True
 
             env_type = self.env["res.company"]._get_environment_type()
             status = self._get_status(company_id, afip_ws, env_type=env_type)
