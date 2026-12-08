@@ -1,0 +1,82 @@
+/* Tarjeta de configuración del módulo dentro de Ajustes, ítem BlackLabs.
+   Todas las reglas empiezan por la clase propia del módulo (.o_bl_afip_status_settings): no alcanzan a la tarjeta de
+   otro módulo y la hoja de otro módulo no alcanza a esta. No se usa ninguna clase compartida con otros módulos.
+   Medidas y colores: los de la tarjeta de Ajustes ya aprobada. Entra completa en 1366x768. */
+.o_form_view .o_bl_afip_status_settings {
+    --cfg-azul: #2f4a6d;
+    --cfg-linea: #dde5ee;
+    --cfg-tx2: #5a6b80;
+
+    border: 1px solid var(--cfg-linea);
+    border-radius: 14px;
+    background: #fff;
+    padding: 16px 18px;
+    margin: 6px 0 14px;
+
+    .cfg-cab {
+        display: flex; align-items: center; gap: 12px;
+        border-bottom: 1px solid var(--cfg-linea); padding-bottom: 8px; margin-bottom: 4px;
+    }
+    .cfg-num {
+        flex: none; display: inline-flex; align-items: center; justify-content: center;
+        width: 40px; height: 40px; border-radius: 50%; background: var(--cfg-azul); color: #fff;
+        font-size: 23px; font-weight: 700; line-height: 1;
+    }
+    .cfg-nombre { font-size: 23px; font-weight: 700; color: var(--cfg-azul); letter-spacing: -0.2px; }
+    .cfg-sub { font-size: 12.5px; color: var(--cfg-tx2); margin-top: 2px; }
+
+    /* Dos columnas de opciones. Van corridas hacia adentro, debajo del nombre del módulo (el círculo de 40 px más
+       su separación de 12 px): así se ve que las opciones son de esta sección. En pantallas angostas, 16 px. */
+    .cfg-grid {
+        display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 26px;
+        padding-left: 52px;
+    }
+    @media (max-width: 767.98px) { .cfg-grid { padding-left: 16px; } }
+    .cfg-op { display: flex; align-items: flex-start; gap: 12px; padding: 11px 0; }
+    .cfg-op-num {
+        flex: none; display: flex; align-items: center; justify-content: center;
+        width: 30px; height: 30px; border-radius: 50%; background: var(--cfg-azul); color: #fff;
+        font-size: 17px; font-weight: 700;
+    }
+    .cfg-op-cuerpo { flex: 1; min-width: 0; }
+    .cfg-op-tit { font-size: 13.5px; font-weight: 600; color: #1d2a3a; }
+    .cfg-op-ayuda { font-size: 12px; color: var(--cfg-tx2); margin-top: 2px; line-height: 1.35; }
+
+    /* El núcleo deja cada campo a 100 % del ancho de su grupo: acá el control va al costado de su texto. */
+    .cfg-interruptor { display: flex; align-items: center; gap: 8px; margin-top: 2px; }
+    .cfg-interruptor .o_field_widget { width: auto; flex: none; }
+    .cfg-fila { display: flex; align-items: center; gap: 9px; margin-top: 8px; flex-wrap: wrap; }
+    .cfg-fila .o_field_widget { width: auto; min-width: 0; }
+    /* El núcleo pone el cuerpo de la pestaña a 16px: el rótulo vuelve a 13px. */
+    .cfg-rotulo { font-size: 13px; font-weight: 500; }
+    .cfg-unidad { font-size: 13px; color: var(--cfg-tx2); }
+    /* El número va en una caja con borde y no en el input pelado del núcleo. */
+    .cfg-corto input.o_input {
+        max-width: 90px; text-align: center; border: 1px solid #d7dfea; border-radius: 8px;
+        padding: 5px 10px; background: #fff; font-weight: 600; color: #1d2a3a;
+    }
+    /* El texto libre (un título, una dirección) va en la misma caja con borde, a todo el ancho de la opción. */
+    .cfg-fila .o_field_widget.cfg-largo { flex: 1 1 100%; width: 100%; }
+    .cfg-largo input.o_input {
+        border: 1px solid #d7dfea; border-radius: 8px; padding: 5px 10px; background: #fff; color: #1d2a3a;
+    }
+    /* La lista para elegir uno: la misma caja con borde; en pantallas angostas se achica con su columna. */
+    .cfg-lista select.o_input {
+        width: 190px; max-width: 100%; border: 1px solid #d7dfea; border-radius: 8px;
+        padding: 5px 30px 5px 10px; background-color: #fff; font-weight: 600; color: #1d2a3a;
+    }
+    /* La lista de varios (usuarios): caja con borde a todo el ancho de la opción. */
+    .cfg-fila .o_field_widget.cfg-varios { flex: 1 1 100%; width: 100%; }
+    .cfg-varios .o_field_tags {
+        border: 1px solid #d7dfea; border-radius: 8px; padding: 5px 10px; background: #fff;
+    }
+    /* Una opción a todo el ancho de la tarjeta y el título que separa un grupo de opciones. */
+    .cfg-ancha { grid-column: 1 / -1; }
+    .cfg-grupo {
+        grid-column: 1 / -1; margin-top: 8px; padding-top: 10px; border-top: 1px solid var(--cfg-linea);
+        font-size: 12px; font-weight: 700; letter-spacing: 0.4px; text-transform: uppercase; color: var(--cfg-tx2);
+    }
+    /* El interruptor del núcleo es chico y gris: acá toma el azul de la tarjeta. */
+    .o_boolean_toggle .form-check-input { width: 42px; height: 22px; cursor: pointer; border-color: #c9d4e2; }
+    .o_boolean_toggle .form-check-input:checked { background-color: var(--cfg-azul); border-color: var(--cfg-azul); }
+}

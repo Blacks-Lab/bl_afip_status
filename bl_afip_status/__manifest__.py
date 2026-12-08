@@ -2,12 +2,14 @@
     "name": "BlackLabs - Estado de servicio ARCA",
     "summary": "Monitoreo de ARCA con degradacion controlada para facturacion electronica",
     "description": "Indicador de estado de servicio de ARCA para facturacion electronica. Requiere l10n_ar_afipws_fe (adhoc) y se instala con stop/upgrade/start para asegurar que los assets y la carga de Python queden consistentes.",
-    "version": "18.0.1.1.0",
+    "version": "18.0.1.1.1",
     "author": "Ernesto Bernis - BlackLabs",
     "website": "https://github.com/Blacks-Lab",
     "license": "LGPL-3",
     "category": "Accounting/Localizations/EDI",
-    "depends": ["l10n_ar_afipws_fe", "bus", "web"],
+    # El ítem «BlackLabs» de Ajustes no lo crea ningún módulo aparte: lo asegura hooks.py al instalar
+    # (pre_init_hook) y al actualizar (migrations/), y la sección de este módulo cuelga de él.
+    "depends": ["l10n_ar_afipws_fe", "base_setup", "bus", "web"],
     "data": [
         "security/bl_afip_status_security.xml",
         "security/ir.model.access.csv",
@@ -20,8 +22,10 @@
             "bl_afip_status/static/src/systray/bl_afip_systray.scss",
             "bl_afip_status/static/src/systray/bl_afip_systray.js",
             "bl_afip_status/static/src/systray/bl_afip_systray.xml",
+            "bl_afip_status/static/src/scss/settings_card.scss",
         ],
     },
+    "pre_init_hook": "pre_init_hook",
     "post_init_hook": "post_init_hook",
     "installable": True,
     "application": False,

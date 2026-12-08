@@ -1,51 +1,107 @@
 <?xml version="1.0" encoding="utf-8"?>
 <odoo>
-    <record id="view_res_config_settings_bl_afip_status" model="ir.ui.view">
-        <field name="name">res.config.settings.view.form.bl.afip.status</field>
+    <!-- Sección del módulo dentro del ítem «BlackLabs» de Ajustes.
+         Cuelga directo del ítem, por el id externo propio que anota hooks.py antes de que se cargue este archivo.
+         Todas las secciones llevan la misma prioridad: el orden en pantalla es el de instalación, y de ese
+         orden sale el número de la tarjeta (models/blacklabs_config.py). El número no se escribe acá.
+         Las 8 opciones guardan su valor en parámetros del sistema (bl_afip_status.*): cambiar esta vista no los toca. -->
+    <record id="res_config_settings_view_form_bl_afip_status" model="ir.ui.view">
+        <field name="name">res.config.settings.view.form.blacklabs.bl_afip_status</field>
         <field name="model">res.config.settings</field>
-        <field name="inherit_id" ref="account.res_config_settings_view_form"/>
+        <field name="priority" eval="100"/>
+        <field name="inherit_id" ref="bl_afip_status.blacklabs_config_app"/>
         <field name="arch" type="xml">
-            <xpath expr="//block[@id='analytic']" position="before">
+            <xpath expr="//app[@name='blacklabs_config']" position="inside">
                 <block title="BlackLabs - Estado ARCA" id="bl_afip_status_block">
-                    <setting id="bl_afip_probe_on_sale_order" string="Sondear ARCA al crear orden de venta">
-                        <field name="bl_afip_probe_on_sale_order"/>
-                    </setting>
-                    <setting id="bl_afip_precheck_on_invoice" string="Verificar ARCA antes de pedir CAE">
-                        <field name="bl_afip_precheck_on_invoice"/>
-                    </setting>
-                    <setting id="bl_afip_block_invoice_when_down" string="Bloquear emision cuando ARCA este caido">
-                        <field name="bl_afip_block_invoice_when_down"/>
-                    </setting>
-                    <setting id="bl_afip_probe_ttl_seconds" string="TTL de sondeo (segundos)">
-                        <field name="bl_afip_probe_ttl_seconds"/>
-                    </setting>
-                    <setting id="bl_afip_http_timeout" string="Timeout HTTP (segundos)">
-                        <field name="bl_afip_http_timeout"/>
-                    </setting>
-                </block>
-                <block title="BlackLabs - Estado ARCA: modo de prueba" id="bl_afip_status_test_block">
-                    <setting
-                        id="bl_afip_test_mode_enabled"
-                        string="Habilitar modo de prueba (simulacion de caida)"
-                        help="Habilita el boton de bloqueo en la barra superior para simular una caida de ARCA. Solo lo ve el administrador del sistema."
-                    >
-                        <field name="bl_afip_test_mode_enabled"/>
-                    </setting>
-                    <setting
-                        id="bl_afip_test_block_mode"
-                        string="Modo de simulacion"
-                        invisible="not bl_afip_test_mode_enabled"
-                        help="soft no toca la red. firewall corta el trafico real hacia ARCA y requiere el script instalado en el servidor."
-                    >
-                        <field name="bl_afip_test_block_mode"/>
-                    </setting>
-                    <setting
-                        id="bl_afip_test_block_minutes"
-                        string="Minutos hasta el desbloqueo automatico"
-                        invisible="not bl_afip_test_mode_enabled"
-                    >
-                        <field name="bl_afip_test_block_minutes"/>
-                    </setting>
+                    <div class="o_bl_afip_status_settings">
+                        <div class="cfg-cab">
+                            <span class="cfg-num"/>
+                            <div>
+                                <div class="cfg-nombre">Estado ARCA</div>
+                                <div class="cfg-sub">Monitoreo del servicio de ARCA para la facturación electrónica: cuándo se sondea y qué pasa si está caído.</div>
+                            </div>
+                        </div>
+                        <div class="cfg-grid">
+                            <div class="cfg-op">
+                                <div class="cfg-op-num">1</div>
+                                <div class="cfg-op-cuerpo">
+                                    <div class="cfg-op-tit">Sondear ARCA al crear orden de venta</div>
+                                    <div class="cfg-interruptor">
+                                        <field name="bl_afip_probe_on_sale_order" widget="boolean_toggle" options="{'autosave': False}"/>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="cfg-op">
+                                <div class="cfg-op-num">2</div>
+                                <div class="cfg-op-cuerpo">
+                                    <div class="cfg-op-tit">Verificar ARCA antes de pedir CAE</div>
+                                    <div class="cfg-interruptor">
+                                        <field name="bl_afip_precheck_on_invoice" widget="boolean_toggle" options="{'autosave': False}"/>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="cfg-op">
+                                <div class="cfg-op-num">3</div>
+                                <div class="cfg-op-cuerpo">
+                                    <div class="cfg-op-tit">Bloquear emisión cuando ARCA esté caído</div>
+                                    <div class="cfg-interruptor">
+                                        <field name="bl_afip_block_invoice_when_down" widget="boolean_toggle" options="{'autosave': False}"/>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="cfg-op">
+                                <div class="cfg-op-num">4</div>
+                                <div class="cfg-op-cuerpo">
+                                    <div class="cfg-op-tit">TTL de sondeo</div>
+                                    <div class="cfg-fila">
+                                        <field name="bl_afip_probe_ttl_seconds" class="cfg-corto"/>
+                                        <span class="cfg-unidad">segundos</span>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="cfg-op">
+                                <div class="cfg-op-num">5</div>
+                                <div class="cfg-op-cuerpo">
+                                    <div class="cfg-op-tit">Timeout HTTP</div>
+                                    <div class="cfg-fila">
+                                        <field name="bl_afip_http_timeout" class="cfg-corto"/>
+                                        <span class="cfg-unidad">segundos</span>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="cfg-grupo">Modo de prueba</div>
+                            <div class="cfg-op">
+                                <div class="cfg-op-num">6</div>
+                                <div class="cfg-op-cuerpo">
+                                    <div class="cfg-op-tit">Habilitar modo de prueba (simulación de caída)</div>
+                                    <div class="cfg-op-ayuda">Habilita el botón de bloqueo en la barra superior para simular una caída de ARCA. Solo lo ve el administrador del sistema.</div>
+                                    <div class="cfg-interruptor">
+                                        <field name="bl_afip_test_mode_enabled" widget="boolean_toggle" options="{'autosave': False}"/>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="cfg-op" invisible="not bl_afip_test_mode_enabled">
+                                <div class="cfg-op-num">7</div>
+                                <div class="cfg-op-cuerpo">
+                                    <div class="cfg-op-tit">Modo de simulación</div>
+                                    <div class="cfg-op-ayuda">soft no toca la red. firewall corta el tráfico real hacia ARCA y requiere el script instalado en el servidor.</div>
+                                    <div class="cfg-fila">
+                                        <field name="bl_afip_test_block_mode" class="cfg-lista"/>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="cfg-op" invisible="not bl_afip_test_mode_enabled">
+                                <div class="cfg-op-num">8</div>
+                                <div class="cfg-op-cuerpo">
+                                    <div class="cfg-op-tit">Minutos hasta el desbloqueo automático</div>
+                                    <div class="cfg-fila">
+                                        <field name="bl_afip_test_block_minutes" class="cfg-corto"/>
+                                        <span class="cfg-unidad">minutos</span>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
                 </block>
             </xpath>
         </field>

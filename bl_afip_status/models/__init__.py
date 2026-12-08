@@ -1,3 +1,4 @@
+from . import blacklabs_config
 from . import afip_error
 from . import bl_afip_incident
 from . import bl_afip_status
