@@ -5,7 +5,6 @@ Repositorio BlackLabs para soporte y monitoreo de disponibilidad ARCA/AFIP en Od
 ## Modulos incluidos
 
 - bl_afip_status: modulo principal (estado ARCA, incidentes, degradacion controlada, systray).
-- bl_afip_status_settings: puente de Ajustes para mostrar la configuracion en el app BlackLabs.
 - bl_afip_status_sale: puente opcional para sondeo reactivo en creacion de orden de venta.
 
 ## Requisitos funcionales
