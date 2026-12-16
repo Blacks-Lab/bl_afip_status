@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<templates xml:space="preserve">
+
+    <t t-name="bl_afip_status_pos.NavbarPill">
+        <div class="bl-afip-pos-wrap d-flex align-items-center gap-1" t-if="pos.blAfip">
+            <button t-if="showTestButton" type="button" class="bl-afip-pos-test"
+                t-att-class="{ 'bl-afip-pos-test-on': payload.test_block_active }"
+                t-att-disabled="pos.blAfip.busy" t-on-click="toggleTest" t-esc="testButtonLabel"/>
+            <div class="bl-afip-pos-col">
+                <button type="button" t-attf-class="bl-afip-pos-pill bl-afip-pos-pill-{{ level }}"
+                    t-att-title="label" t-on-click="toggleDetail">
+                    <span class="bl-afip-pos-dot"/>
+                    <span t-esc="label"/>
+                </button>
+                <span t-if="showQueue" class="bl-afip-pos-pend" t-att-class="{ 'bl-afip-pos-pend-run': queueRunning }">
+                    <span t-esc="queueLabel"/>
+                    <span t-if="queueRunning" class="bl-afip-pos-pb"><i t-attf-style="width: {{ queueProgress }}%"/></span>
+                </span>
+            </div>
+        </div>
+    </t>
+
+    <t t-name="bl_afip_status_pos.PillDetail">
+        <div t-attf-class="bl-afip-pos-det bl-afip-pos-det-{{ level }}">
+            <span t-attf-class="bl-afip-pos-pill bl-afip-pos-pill-{{ level }} bl-afip-pos-pill-static">
+                <span class="bl-afip-pos-dot"/>
+                <span t-esc="pillLabel"/>
+            </span>
+            <div class="bl-afip-pos-fila"><span>Estado</span><span t-esc="estado"/></div>
+            <div class="bl-afip-pos-fila"><span t-esc="timeLabel"/><span t-esc="timeValue"/></div>
+            <div class="bl-afip-pos-fila"><span>Próxima comprobación</span><span t-esc="nextValue"/></div>
+            <div class="bl-afip-pos-msj">
+                <t t-esc="message"/>
+                <div t-if="reason" class="bl-afip-pos-motivo" t-esc="reason"/>
+            </div>
+            <div class="bl-afip-pos-vf">
+                <button type="button" class="bl-afip-pos-bvf" t-att-disabled="pos.blAfip.busy" t-on-click="probeNow">
+                    <i t-if="pos.blAfip.busy" class="fa fa-spin fa-circle-o-notch me-1"/>Verificar ahora
+                </button>
+                <span class="bl-afip-pos-vtx">Consulta a ARCA en el momento, igual que en la barra. Usa la consulta compartida: si alguien consultó hace menos de 30 s, toma ese resultado y no choca.</span>
+            </div>
+            <div class="bl-afip-pos-pie" t-esc="footer"/>
+        </div>
+    </t>
+
+    <t t-name="bl_afip_status_pos.Navbar" t-inherit="point_of_sale.Navbar" t-inherit-mode="extension">
+        <xpath expr="//CashierName" position="before">
+            <BlAfipPosPill/>
+        </xpath>
+    </t>
+
+</templates>

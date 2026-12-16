@@ -35,7 +35,7 @@
                 </div>
                 <div class="bl-afip-panel-body">
                     <div t-if="!state.services.length" class="bl-afip-panel-empty">
-                        Todavia no hay servicios ARCA verificados.
+                        Todavía no hay servicios ARCA verificados.
                     </div>
                     <t t-foreach="state.services" t-as="service" t-key="service.id">
                         <div class="bl-afip-panel-service">
@@ -45,9 +45,10 @@
                                 <span class="bl-afip-panel-muted" t-esc="' - ' + service.state_label"/>
                             </div>
                             <div class="bl-afip-panel-meta">
-                                <div t-if="service.company">Compania: <t t-esc="service.company"/></div>
-                                <div t-if="service.last_check">Ultima verificacion: <t t-esc="service.last_check"/></div>
-                                <div t-if="service.down_since">Caido desde: <t t-esc="service.down_since"/></div>
+                                <div t-if="service.company">Compañía: <t t-esc="service.company"/></div>
+                                <div t-if="service.last_check">Última verificación: <t t-esc="fmtWhen(service.last_check)"/></div>
+                                <div t-if="service.down_since">Caído desde: <t t-esc="fmtWhen(service.down_since)"/></div>
+                                <div>Próxima comprobación: <t t-esc="nextCheck(service)"/></div>
                                 <div t-if="service.level != 'ok' and service.message"
                                      class="bl-afip-panel-error" t-esc="service.message"/>
                             </div>

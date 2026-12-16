@@ -1,0 +1,319 @@
+/* Copyright 2026 Ernesto Bernis - BlackLabs */
+/* Pastilla compacta de la caja, detalle y aviso antes de cobrar. */
+
+@keyframes bl-afip-pos-lat {
+    50% {
+        opacity: 0.25;
+    }
+}
+
+.bl-afip-pos-pill {
+    height: 26px;
+    border-radius: 999px;
+    color: #fff;
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: 0.3px;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 0 9px;
+    border: 1px solid rgba(255, 255, 255, 0.45);
+    box-shadow: 0 3px 10px rgba(15, 23, 42, 0.13);
+    cursor: pointer;
+    white-space: nowrap;
+    line-height: 1;
+    background: linear-gradient(135deg, #2563eb, #38bdf8);
+
+    .bl-afip-pos-dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: currentColor;
+    }
+}
+
+.bl-afip-pos-pill-ok {
+    background: linear-gradient(135deg, #0f8f57, #12b76a);
+}
+.bl-afip-pos-pill-down {
+    background: linear-gradient(135deg, #b42318, #f04438);
+
+    .bl-afip-pos-dot {
+        animation: bl-afip-pos-lat 1.1s infinite;
+    }
+}
+.bl-afip-pos-pill-warning {
+    background: linear-gradient(135deg, #c2410c, #f59e0b);
+}
+.bl-afip-pos-pill-loading {
+    background: linear-gradient(135deg, #2563eb, #38bdf8);
+}
+.bl-afip-pos-pill-error {
+    background: linear-gradient(135deg, #475467, #667085);
+}
+.bl-afip-pos-pill-nodata {
+    background: #e4e7ec;
+    color: #475467;
+}
+.bl-afip-pos-pill-static {
+    cursor: default;
+    margin-bottom: 8px;
+}
+
+.bl-afip-pos-test {
+    height: 26px;
+    border-radius: 999px;
+    border: 1px solid #f04438;
+    color: #b42318;
+    background: #fff;
+    font-size: 10px;
+    font-weight: 800;
+    padding: 0 9px;
+    display: inline-flex;
+    align-items: center;
+    white-space: nowrap;
+    line-height: 1;
+}
+.bl-afip-pos-test-on {
+    background: #b42318;
+    color: #fff;
+}
+
+/* Detalle (ventana emergente de la pastilla) */
+.bl-afip-pos-popover {
+    background: transparent;
+    border: 0;
+    box-shadow: none;
+    max-width: none;
+}
+
+.bl-afip-pos-det {
+    width: 310px;
+    background: linear-gradient(180deg, #f8fafc, #f1f5f9);
+    border: 1px solid rgba(148, 163, 184, 0.4);
+    border-radius: 14px;
+    box-shadow: 0 14px 34px rgba(15, 23, 42, 0.2);
+    padding: 11px 12px;
+    font-size: 12.5px;
+    line-height: 1.45;
+    color: #101828;
+
+    .bl-afip-pos-fila {
+        display: flex;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 3px 0;
+        border-bottom: 1px dashed #e4e7ec;
+
+        span:first-child {
+            color: #667085;
+        }
+        span:last-child {
+            text-align: right;
+        }
+    }
+
+    .bl-afip-pos-msj {
+        margin-top: 7px;
+        padding: 7px 9px;
+        border-radius: 9px;
+        font-size: 12px;
+        background: #eff8ff;
+        color: #175cd3;
+    }
+
+    .bl-afip-pos-motivo {
+        margin-top: 4px;
+        font-size: 11px;
+        opacity: 0.85;
+        word-break: break-word;
+    }
+
+    .bl-afip-pos-vf {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        margin-top: 7px;
+    }
+
+    .bl-afip-pos-bvf {
+        background: #714b67;
+        color: #fff;
+        border: 0;
+        border-radius: 6px;
+        padding: 5px 11px;
+        font-size: 12.5px;
+        font-weight: 600;
+        white-space: nowrap;
+    }
+
+    .bl-afip-pos-vtx {
+        font-size: 11px;
+        color: #475467;
+        line-height: 1.3;
+    }
+
+    .bl-afip-pos-pie {
+        margin-top: 7px;
+        font-size: 11px;
+        color: #667085;
+    }
+}
+
+.bl-afip-pos-det-ok .bl-afip-pos-msj {
+    background: #ecfdf3;
+    color: #05603a;
+}
+.bl-afip-pos-det-down .bl-afip-pos-msj {
+    background: #fef3f2;
+    color: #912018;
+}
+.bl-afip-pos-det-error .bl-afip-pos-msj {
+    background: #f2f4f7;
+    color: #344054;
+}
+.bl-afip-pos-det-nodata .bl-afip-pos-msj {
+    background: #f2f4f7;
+    color: #475467;
+}
+.bl-afip-pos-det-warning .bl-afip-pos-msj {
+    background: #fffaeb;
+    color: #93370d;
+}
+
+/* Aviso al tocar Pago con ARCA caído */
+.modal-content.bl-afip-pos-aviso {
+    width: 460px;
+    max-width: 100%;
+    margin: 0 auto;
+    border: 0;
+    border-radius: 16px;
+    overflow: hidden;
+    box-shadow: 0 22px 50px rgba(15, 23, 42, 0.35);
+
+    .bl-afip-av-cab {
+        background: linear-gradient(135deg, #b42318, #f04438);
+        color: #fff;
+        padding: 13px 16px;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        font-size: 16px;
+        font-weight: 700;
+    }
+
+    .bl-afip-av-cuerpo {
+        padding: 14px 16px;
+        font-size: 13.5px;
+        line-height: 1.5;
+        color: #101828;
+    }
+
+    .bl-afip-av-dato {
+        margin-top: 9px;
+        background: #f8fafc;
+        border: 1px solid #e4e7ec;
+        border-radius: 10px;
+        padding: 7px 10px;
+        font-size: 12.5px;
+        color: #475467;
+    }
+
+    .bl-afip-av-pie {
+        display: flex;
+        gap: 8px;
+        justify-content: flex-end;
+        padding: 0 16px 14px;
+    }
+
+    .bl-afip-bt {
+        height: 40px;
+        border-radius: 10px;
+        padding: 0 18px;
+        display: flex;
+        align-items: center;
+        font-weight: 700;
+        font-size: 13.5px;
+    }
+
+    .bl-afip-bt-pri {
+        background: linear-gradient(135deg, #1f5b72, #3f7f72);
+        color: #fff;
+        border: 0;
+        box-shadow: 0 0 0 3px #e7f3f0;
+    }
+
+    .bl-afip-bt-sec {
+        background: #fff;
+        border: 1px solid #d0d5dd;
+        color: #344054;
+    }
+}
+
+/* Facturas en espera: contador debajo de la pastilla, cabecera ámbar y aviso al terminar */
+.bl-afip-pos-col {
+    display: inline-flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+}
+
+.bl-afip-pos-pend {
+    display: inline-flex;
+    height: 16px;
+    border-radius: 999px;
+    background: #fff7ed;
+    border: 1px solid #f59e0b;
+    color: #9a3412;
+    font-size: 9.8px;
+    font-weight: 700;
+    padding: 0 7px;
+    align-items: center;
+    gap: 5px;
+    white-space: nowrap;
+    line-height: 1;
+
+    &.bl-afip-pos-pend-run {
+        background: #ecfdf3;
+        border-color: #12b76a;
+        color: #05603a;
+    }
+}
+
+.bl-afip-pos-pb {
+    display: block;
+    width: 34px;
+    height: 5px;
+    border-radius: 3px;
+    background: #d1fadf;
+    overflow: hidden;
+
+    i {
+        display: block;
+        height: 100%;
+        background: #12b76a;
+    }
+}
+
+.modal-content.bl-afip-pos-aviso .bl-afip-av-cab.bl-afip-av-cab-amb {
+    background: linear-gradient(135deg, #c2410c, #f59e0b);
+}
+
+.o_notification.bl-afip-pos-toast {
+    width: 330px;
+    border-left: 5px solid #12b76a;
+    border-radius: 10px;
+    box-shadow: 0 12px 30px rgba(15, 23, 42, 0.25);
+    font-size: 12.5px;
+    line-height: 1.4;
+
+    .o_notification_title {
+        font-size: 13.5px;
+    }
+}
+
+.o_notification.bl-afip-pos-toast.bl-afip-pos-toast-mal {
+    width: 380px;
+    border-left-color: #f59e0b;
+}

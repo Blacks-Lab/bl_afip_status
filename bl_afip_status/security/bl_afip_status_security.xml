@@ -11,15 +11,25 @@
         </record>
 
         <record id="rule_bl_afip_status_multi_company" model="ir.rule">
-            <field name="name">bl_afip_status multi compania</field>
+            <field name="name">bl_afip_status multiempresa</field>
             <field name="model_id" ref="model_bl_afip_status"/>
             <field name="domain_force">['|', ('company_id', '=', False), ('company_id', 'in', company_ids)]</field>
-            <field name="groups" eval="[(4, ref('bl_afip_status.group_bl_afip_status_viewer'))]"/>
+            <!-- Para todos: cualquier usuario interno lee el estado, no solo el grupo lector. MEDIDO el 16/12: un usuario sin el grupo leía los de otra empresa. -->
+            <field name="groups" eval="[(5, 0, 0)]"/>
         </record>
 
         <record id="rule_bl_afip_incident_multi_company" model="ir.rule">
-            <field name="name">bl_afip_incident multi compania</field>
+            <field name="name">bl_afip_incident multiempresa</field>
             <field name="model_id" ref="model_bl_afip_incident"/>
+            <field name="domain_force">['|', ('company_id', '=', False), ('company_id', 'in', company_ids)]</field>
+            <!-- Para todos, como la del estado. -->
+            <field name="groups" eval="[(5, 0, 0)]"/>
+        </record>
+
+        <!-- Solo la lista de la pantalla: el pedido del CAE lee y escribe la custodia por SQL en la conexión aparte. -->
+        <record id="rule_bl_afip_cae_custody_multi_company" model="ir.rule">
+            <field name="name">bl_afip_cae_custody multiempresa</field>
+            <field name="model_id" ref="model_bl_afip_cae_custody"/>
             <field name="domain_force">['|', ('company_id', '=', False), ('company_id', 'in', company_ids)]</field>
             <field name="groups" eval="[(4, ref('bl_afip_status.group_bl_afip_status_viewer'))]"/>
         </record>

@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="view_pos_order_bl_invoice_queue_list" model="ir.ui.view">
+        <field name="name">pos.order.bl.invoice.queue.list</field>
+        <field name="model">pos.order</field>
+        <field name="priority">90</field>
+        <field name="arch" type="xml">
+            <list string="Facturas en espera" create="false" delete="false"
+                  decoration-danger="bl_invoice_queue_state == 'error'"
+                  decoration-muted="bl_invoice_queue_state in ('done', 'cancelled')">
+                <field name="currency_id" column_invisible="True"/>
+                <field name="name" string="Orden"/>
+                <field name="config_id" string="Caja"/>
+                <field name="bl_invoice_queued_at" string="Cobrada"/>
+                <field name="amount_total" string="Total" widget="monetary"/>
+                <field name="bl_invoice_attempts" string="Intentos"/>
+                <field name="bl_invoice_last_result" string="Último resultado"/>
+                <field name="bl_invoice_queue_state" string="Estado" widget="badge"
+                       decoration-warning="bl_invoice_queue_state in ('waiting', 'processing')"
+                       decoration-danger="bl_invoice_queue_state == 'error'"
+                       decoration-success="bl_invoice_queue_state == 'done'"/>
+            </list>
+        </field>
+    </record>
+
+    <record id="view_pos_order_bl_invoice_queue_search" model="ir.ui.view">
+        <field name="name">pos.order.bl.invoice.queue.search</field>
+        <field name="model">pos.order</field>
+        <field name="priority">90</field>
+        <field name="arch" type="xml">
+            <search string="Facturas en espera">
+                <field name="name" string="Orden"/>
+                <field name="config_id" string="Caja"/>
+                <filter name="bl_waiting" string="En espera"
+                        domain="[('bl_invoice_queue_state', 'in', ('waiting', 'processing'))]"/>
+                <filter name="bl_error" string="Con error" domain="[('bl_invoice_queue_state', '=', 'error')]"/>
+                <filter name="bl_done" string="Salieron" domain="[('bl_invoice_queue_state', '=', 'done')]"/>
+                <group>
+                    <filter name="bl_group_config" string="Caja" context="{'group_by': 'config_id'}"/>
+                </group>
+            </search>
+        </field>
+    </record>
+
+    <record id="action_pos_order_bl_invoice_queue" model="ir.actions.act_window">
+        <field name="name">Facturas en espera</field>
+        <field name="res_model">pos.order</field>
+        <field name="view_mode">list,form</field>
+        <field name="domain">[('bl_invoice_queue_state', '!=', False)]</field>
+        <field name="context">{'search_default_bl_waiting': 1, 'create': False}</field>
+        <field name="search_view_id" ref="view_pos_order_bl_invoice_queue_search"/>
+        <field name="view_ids" eval="[(5, 0, 0),
+            (0, 0, {'view_mode': 'list', 'view_id': ref('view_pos_order_bl_invoice_queue_list')}),
+            (0, 0, {'view_mode': 'form', 'view_id': ref('point_of_sale.view_pos_pos_form')})]"/>
+        <field name="help" type="html">
+            <p class="o_view_nocontent_smiling_face">No hay facturas en espera</p>
+            <p>Cuando ARCA no responde y la caja cobra igual, la factura de la venta queda acá hasta que sale sola con su CAE.
+               «Con error» junta las que ARCA rechazó con un motivo: esas no se reintentan solas.</p>
+        </field>
+    </record>
+
+    <menuitem id="menu_pos_order_bl_invoice_queue"
+              name="Facturas en espera"
+              parent="bl_afip_status.menu_bl_afip_status_root"
+              action="action_pos_order_bl_invoice_queue"
+              sequence="25"
+              groups="point_of_sale.group_pos_user"/>
+</odoo>

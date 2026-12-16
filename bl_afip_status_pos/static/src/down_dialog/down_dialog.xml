@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<templates xml:space="preserve">
+
+    <t t-name="bl_afip_status_pos.DownDialog">
+        <Dialog header="false" footer="false" size="'md'" contentClass="'bl-afip-pos-aviso'" withBodyPadding="false">
+            <div class="bl-afip-av-cab">⚠ ARCA no responde</div>
+            <div class="bl-afip-av-cuerpo" t-if="queueMode">
+                Ahora no se puede pedir el CAE. Si cobrás igual, la venta queda cobrada y la factura queda en espera: sale sola con su CAE cuando ARCA vuelva.
+                <div class="bl-afip-av-dato">
+                    Caído desde <t t-esc="downSince or '-'"/> · facturas en espera en esta caja: <t t-esc="props.pending"/>
+                </div>
+            </div>
+            <div class="bl-afip-av-cuerpo" t-else="">
+                Ahora no se puede facturar: ARCA no contesta. El sistema vuelve a probar solo cada minuto y, cuando vuelva, la pastilla se pone verde.
+                <div class="bl-afip-av-dato">
+                    Caído desde <t t-esc="downSince or '-'"/>
+                    <t t-if="lastCheck"> · última prueba <t t-esc="lastCheck"/></t>
+                    · próxima <t t-esc="nextCheck or 'en unos segundos'"/>
+                </div>
+            </div>
+            <div class="bl-afip-av-pie" t-if="queueMode">
+                <button class="bl-afip-bt bl-afip-bt-sec" t-ref="back" t-on-click="() => this.choose('back')">Volver</button>
+                <button class="bl-afip-bt bl-afip-bt-pri" t-on-click="() => this.choose('later')">Cobrar y facturar después</button>
+            </div>
+            <div class="bl-afip-av-pie" t-else="">
+                <button class="bl-afip-bt bl-afip-bt-sec" t-on-click="() => this.choose('continue')">Seguir igual</button>
+                <button class="bl-afip-bt bl-afip-bt-pri" t-ref="back" t-on-click="() => this.choose('back')">Volver</button>
+            </div>
+        </Dialog>
+    </t>
+
+</templates>

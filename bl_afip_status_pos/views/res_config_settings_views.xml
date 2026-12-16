@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- La parte de la caja de los ajustes de Estado ARCA: debajo de la opción 2, qué hace la caja con
+         ARCA caído y el envío de las facturas en espera; y el grupo «Caja» con las opciones 8 y 9, en lugar de la nota
+         «Punto de venta no está instalado». -->
+    <record id="res_config_settings_view_form_bl_afip_status_pos" model="ir.ui.view">
+        <field name="name">res.config.settings.view.form.blacklabs.bl_afip_status_pos</field>
+        <field name="model">res.config.settings</field>
+        <field name="inherit_id" ref="bl_afip_status.res_config_settings_view_form_bl_afip_status"/>
+        <field name="arch" type="xml">
+            <xpath expr="//div[@id='bl_afip_cfg_caja_modo']" position="inside">
+                <div class="cfg-sub2" invisible="not bl_afip_block_invoice_when_down">
+                    <field name="bl_afip_pos_down_mode" widget="radio" options="{'horizontal': true}" class="cfg-mod"/>
+                    <div class="cfg-q2" invisible="bl_afip_pos_down_mode != 'queue'">
+                        <span>Las facturas en espera salen solas cuando ARCA vuelve</span>
+                        <field name="bl_afip_queue_auto" widget="boolean_toggle" options="{'autosave': False}"/>
+                        <span>de a</span>
+                        <span class="cfg-num-campo"><field name="bl_afip_queue_batch" class="cfg-corto"/></span>
+                        <span>por vuelta</span>
+                    </div>
+                </div>
+            </xpath>
+            <xpath expr="//div[@id='bl_afip_cfg_caja']" position="replace">
+                <div id="bl_afip_cfg_caja">
+                    <div class="cfg-grupo-col">Caja</div>
+                    <div class="cfg-op">
+                        <div class="cfg-op-num">8</div>
+                        <div class="cfg-op-cuerpo">
+                            <div class="cfg-op-linea">
+                                <div class="cfg-op-tit">Avisar al tocar Pago con ARCA caído</div>
+                                <field name="bl_afip_pos_warn_on_pay" widget="boolean_toggle" options="{'autosave': False}"/>
+                            </div>
+                            <div class="cfg-op-ayuda">Aviso con «Volver» marcado y «Seguir igual». La pastilla de la barra va siempre.</div>
+                        </div>
+                    </div>
+                    <div class="cfg-op">
+                        <div class="cfg-op-num">9</div>
+                        <div class="cfg-op-cuerpo">
+                            <div class="cfg-op-linea">
+                                <div class="cfg-op-tit">Avisar al abrir una caja mal configurada</div>
+                                <field name="bl_afip_pos_warn_config" widget="boolean_toggle" options="{'autosave': False}"/>
+                            </div>
+                            <div class="cfg-op-ayuda">Diario que no es electrónico o punto de venta sin dar de alta en ARCA. Solo avisa: la caja se abre igual.</div>
+                        </div>
+                    </div>
+                </div>
+            </xpath>
+        </field>
+    </record>
+</odoo>

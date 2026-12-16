@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copyright 2026 Ernesto Bernis - BlackLabs -->
+<odoo>
+    <record id="view_bl_afip_missing_wizard_form" model="ir.ui.view">
+        <field name="name">bl.afip.missing.wizard.form</field>
+        <field name="model">bl.afip.missing.wizard</field>
+        <field name="arch" type="xml">
+            <form string="Comprobantes que ARCA autorizó y Odoo no tiene" class="bl-afip-missing">
+                <field name="company_id" invisible="1"/>
+                <field name="searched" invisible="1"/>
+                <field name="last_count" invisible="1"/>
+                <div class="bl-afip-mf-filtros">
+                    <div class="bl-afip-mf-f bl-afip-mf-f-pv">
+                        <label for="journal_id"/>
+                        <field name="journal_id" options="{'no_create': True, 'no_open': True}"/>
+                    </div>
+                    <div class="bl-afip-mf-f">
+                        <label for="date_from"/>
+                        <field name="date_from"/>
+                    </div>
+                    <div class="bl-afip-mf-f">
+                        <label for="date_to"/>
+                        <field name="date_to"/>
+                    </div>
+                    <button name="action_search" type="object" string="Buscar" class="bl-afip-mf-btn"/>
+                </div>
+                <div class="bl-afip-mf-res" invisible="not searched or not missing_count">
+                    <div class="bl-afip-mf-resumen">
+                        <div class="bl-afip-mf-k bl-afip-mf-k-mal">
+                            <small>Faltan en Odoo</small>
+                            <field name="missing_count"/>
+                        </div>
+                        <div class="bl-afip-mf-k">
+                            <small>Facturas con CAE en Odoo</small>
+                            <field name="odoo_count"/>
+                        </div>
+                        <div class="bl-afip-mf-k">
+                            <small>Consultas hechas a ARCA <field name="query_detail" class="d-inline"/></small>
+                            <field name="query_count"/>
+                        </div>
+                    </div>
+                    <field name="line_ids" class="bl-afip-mf-tabla" nolabel="1">
+                        <list create="false" delete="false" edit="false">
+                            <field name="currency_id" column_invisible="1"/>
+                            <field name="name" class="bl-afip-mf-m"/>
+                            <field name="arca_when"/>
+                            <field name="cae" class="bl-afip-mf-m"/>
+                            <field name="amount"/>
+                            <field name="next_odoo"/>
+                        </list>
+                    </field>
+                    <div class="bl-afip-mf-nota">Solo informa: no crea ni cambia comprobantes. La decisión contable de cada uno la toma el contador.</div>
+                </div>
+                <div class="bl-afip-mf-ok" invisible="not searched or missing_count">
+                    <b>✔ No falta ningún comprobante</b>
+                    Todos los números que ARCA autorizó en el rango están en Odoo.
+                </div>
+                <footer>
+                    <button string="Cerrar" special="cancel" class="bl-afip-mf-sec"/>
+                </footer>
+            </form>
+        </field>
+    </record>
+
+    <record id="action_bl_afip_missing_wizard" model="ir.actions.act_window">
+        <field name="name">Comprobantes que ARCA autorizó y Odoo no tiene</field>
+        <field name="res_model">bl.afip.missing.wizard</field>
+        <field name="view_mode">form</field>
+        <field name="target">new</field>
+        <field name="groups_id" eval="[(4, ref('account.group_account_manager'))]"/>
+    </record>
+</odoo>

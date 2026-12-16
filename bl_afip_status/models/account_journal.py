@@ -1,7 +1,9 @@
 import logging
 import re
 
-from odoo import models
+from odoo import _, models
+
+from .bl_afip_cursor import BlAfipRegistered
 
 _logger = logging.getLogger(__name__)
 
@@ -10,37 +12,53 @@ class AccountJournal(models.Model):
     _inherit = "account.journal"
 
     def get_pyafipws_last_invoice(self, document_type):
+        """Último número autorizado en ARCA.
+
+        Al pedir el CAE (contexto `bl_afip_requesting`), sin ese dato no se sigue: adhoc le suma 1 y pediría un
+        número que no corresponde (account_move_ws.py:337-339). Se trata como caído y se frena. En cualquier
+        otro uso (el nombre que se muestra en un borrador) queda el último número que tiene Odoo.
+        """
         self.ensure_one()
         if not self.afip_ws:
             return super().get_pyafipws_last_invoice(document_type)
 
         status_model = self.env["bl.afip.status"]
+        requesting = bool(self.env.context.get("bl_afip_requesting"))
         try:
             if status_model._bl_test_block_active() and status_model._get_param("test_block_mode", "soft") == "soft":
                 raise RuntimeError("HTTP 503 simulado por el modo de prueba de BlackLabs")
             result = super().get_pyafipws_last_invoice(document_type)
         except Exception as error:
-            fallback = self._bl_afip_local_last_invoice(document_type)
-            status_model._register_failure(
+            info = status_model._register_failure(
                 self.company_id,
                 self.afip_ws,
                 error,
                 operation="CompUltimoAutorizado",
                 journal=self,
                 document_type=document_type,
-                degraded=True,
+                degraded=not requesting,
             )
+            if requesting:
+                raise BlAfipRegistered(
+                    _(
+                        "ARCA no informó el último comprobante autorizado y sin ese dato no se pide el CAE: la venta "
+                        "quedó sin facturar.\n\n%(message)s\n\n%(summary)s",
+                        message=info.get("message") or "",
+                        summary=info.get("summary") or "",
+                    )
+                ) from error
             _logger.warning(
-                "ARCA no disponible en get_pyafipws_last_invoice. Se usa fallback local en diario %s: %s",
+                "ARCA no informó el último número del diario %s; se muestra el de Odoo: %s",
                 self.display_name,
                 error,
             )
-            return fallback
+            return self._bl_afip_local_last_invoice(document_type)
 
         status_model._register_success(self.company_id, self.afip_ws, operation="CompUltimoAutorizado")
         return result
 
     def _bl_afip_local_last_invoice(self, document_type):
+        """Último número con CAE que tiene Odoo en este diario. Solo para mostrar: nunca para pedir el CAE."""
         self.ensure_one()
         move = self.env["account.move"].sudo().search(
             [

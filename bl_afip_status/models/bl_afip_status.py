@@ -3,7 +3,6 @@ import os
 import ssl
 import subprocess
 import time
-from collections import defaultdict
 from datetime import timedelta
 
 import odoo
@@ -28,6 +27,7 @@ from .afip_error import (
     UNKNOWN,
     classify_afip_error,
 )
+from .bl_afip_cursor import bl_separate_env, bl_try_advisory_lock
 
 _logger = logging.getLogger(__name__)
 
@@ -35,10 +35,14 @@ _logger = logging.getLogger(__name__)
 # Severidad para agregar el peor estado de todos los servicios.
 LEVEL_SEVERITY = {"ok": 0, "loading": 1, "warning": 2, "error": 3, "down": 4}
 TEST_BLOCK_PARAM = "bl_afip_status.test_block_until"
+TEST_BLOCK_MODE_PARAM = "bl_afip_status.test_block_applied_mode"
 BL_AFIP_FIREWALL_SCRIPT = "/usr/local/bin/bl_afip_firewall_block.sh"
 # Tope de espera de un bloqueo en el cursor aparte que registra el estado. Si algo lo traba, ese
 # registro se pierde (queda en el log) pero el pedido sigue: nunca un proceso colgado 20 minutos.
 ISOLATED_LOCK_TIMEOUT = "5s"
+# Bloqueo consultivo de la consulta compartida a ARCA: uno solo para toda la base. Lo toman las pastillas,
+# «Verificar ahora», el puente de Ventas y la tarea de recuperación; el que no lo consigue usa lo guardado.
+SHARED_PROBE_LOCK = "bl_afip_status.shared_probe"
 
 
 class _CipherAdapter(HTTPAdapter):
@@ -55,59 +59,64 @@ class BlAfipStatus(models.Model):
     _order = "company_id, afip_ws"
     _rec_name = "name"
 
-    name = fields.Char(compute="_compute_name", store=True)
-    company_id = fields.Many2one("res.company", required=True, ondelete="cascade", index=True)
-    afip_ws = fields.Char(required=True, index=True)
+    name = fields.Char(string="Nombre", compute="_compute_name", store=True)
+    company_id = fields.Many2one("res.company", string="Empresa", required=True, ondelete="cascade", index=True)
+    afip_ws = fields.Char(string="Servicio", required=True, index=True)
     env_type = fields.Selection(
-        [("production", "Produccion"), ("homologation", "Homologacion")], required=True, default="production"
+        [("production", "Producción"), ("homologation", "Homologación")],
+        string="Ambiente",
+        required=True,
+        default="production",
     )
     state = fields.Selection(
-        [("ok", "Operativo"), ("down", "Caido"), ("error", "Error de configuracion"), ("unknown", "Sin verificar")],
+        [("ok", "Operativo"), ("down", "Caído"), ("error", "Error de configuración"), ("unknown", "Sin verificar")],
+        string="Estado",
         required=True,
         default="unknown",
         index=True,
     )
-    endpoint = fields.Char()
-    last_check = fields.Datetime(readonly=True)
-    last_ok = fields.Datetime(readonly=True)
-    down_since = fields.Datetime(readonly=True)
-    consecutive_failures = fields.Integer(default=0)
+    endpoint = fields.Char(string="Endpoint")
+    last_check = fields.Datetime(string="Última verificación", readonly=True)
+    last_ok = fields.Datetime(string="Último OK", readonly=True)
+    down_since = fields.Datetime(string="Caído desde", readonly=True)
+    consecutive_failures = fields.Integer(string="Fallas seguidas", default=0)
     last_error_type = fields.Selection(
         [
             (SERVICE_UNAVAILABLE, "Servicio no disponible"),
-            (SOAP_PARSE, "Respuesta invalida"),
+            (SOAP_PARSE, "Respuesta inválida"),
             (TIMEOUT, "Timeout"),
             (NETWORK, "Red"),
             (TLS, "TLS"),
-            (AUTH, "Autenticacion"),
+            (AUTH, "Autenticación"),
             (SOAP_FAULT, "SOAP fault"),
-            (CONFIG, "Configuracion"),
+            (CONFIG, "Configuración"),
             (UNKNOWN, "Desconocido"),
         ],
+        string="Tipo de error",
         default=UNKNOWN,
     )
-    last_error_message = fields.Text(readonly=True)
-    last_error_summary = fields.Char(size=255, readonly=True)
-    last_operation = fields.Char(readonly=True)
-    app_server_status = fields.Char(readonly=True)
-    db_server_status = fields.Char(readonly=True)
-    auth_server_status = fields.Char(readonly=True)
+    last_error_message = fields.Text(string="Último error", readonly=True)
+    last_error_summary = fields.Char(string="Resumen del último error", size=255, readonly=True)
+    last_operation = fields.Char(string="Última operación", readonly=True)
+    app_server_status = fields.Char(string="Servidor de aplicación", readonly=True)
+    db_server_status = fields.Char(string="Servidor de base de datos", readonly=True)
+    auth_server_status = fields.Char(string="Servidor de autenticación", readonly=True)
     response_time = fields.Float(string="Tiempo de respuesta (s)", digits=(10, 3), readonly=True)
-    incident_ids = fields.One2many("bl.afip.incident", "status_id")
-    incident_count = fields.Integer(compute="_compute_incident_count")
+    incident_ids = fields.One2many("bl.afip.incident", "status_id", string="Incidentes")
+    incident_count = fields.Integer(string="Incidentes", compute="_compute_incident_count")
 
     _sql_constraints = [
         (
             "bl_afip_status_company_ws_env_uniq",
             "unique(company_id, afip_ws, env_type)",
-            "Ya existe un estado ARCA para esta compania, webservice y entorno.",
+            "Ya existe un estado ARCA para esta compañía, servicio y entorno.",
         )
     ]
 
     @api.depends("company_id", "afip_ws", "env_type")
     def _compute_name(self):
         for rec in self:
-            company = rec.company_id.display_name or "Compania"
+            company = rec.company_id.display_name or "Compañía"
             ws = rec.afip_ws or "-"
             env = "PROD" if rec.env_type == "production" else "HOMO"
             rec.name = f"{company} - {ws} ({env})"
@@ -124,7 +133,10 @@ class BlAfipStatus(models.Model):
     @api.model
     def _get_param(self, key, default):
         value = self.env["ir.config_parameter"].sudo().get_param(f"bl_afip_status.{key}")
-        if value in (None, ""):
+        # Sin el parámetro guardado, get_param devuelve False (no None): antes ese False llegaba a int() y daba 0,
+        # y a los «sí» les daba «no». MEDIDO en producción: success_throttle y slow_threshold_seconds no están
+        # guardados y se leían 0 en lugar de 120 y 5.
+        if value is None or value is False or value == "":
             return default
         if isinstance(default, bool):
             return str(value).strip().lower() in ("1", "true", "t", "yes", "y", "on")
@@ -144,9 +156,91 @@ class BlAfipStatus(models.Model):
     def _probe_ttl(self):
         return max(self._get_param("probe_ttl_seconds", 300), 0)
 
+    def _bl_probe_interval(self):
+        """Cada cuánto se vuelve a consultar este servicio: más seguido mientras está caído."""
+        self.ensure_one()
+        if self.state == "down":
+            return max(self._get_param("probe_interval_down_seconds", 60), 10)
+        return self._probe_ttl()
+
+    @api.model
+    def _bl_due_statuses(self, force=False, companies=None):
+        """Filas de estado cuya consulta venció. Con `force` («Verificar ahora»), las de más de
+        `verify_reuse_seconds`: una consulta más nueva se reutiliza."""
+        domain = []
+        if companies:
+            company_ids = companies.ids if isinstance(companies, models.BaseModel) else list(companies)
+            domain = [("company_id", "in", company_ids)]
+        statuses = self.sudo().search(domain)
+        now = fields.Datetime.now()
+        reuse = max(self._get_param("verify_reuse_seconds", 30), 0)
+        due = self.browse()
+        for status in statuses:
+            limit = reuse if force else status._bl_probe_interval()
+            if not status.last_check or (now - status.last_check) >= timedelta(seconds=limit):
+                due |= status
+        return due, statuses
+
+    @api.model
+    def _bl_shared_probe(self, force=False, companies=None):
+        """Una sola consulta a ARCA para toda la base.
+
+        Va por una conexión aparte: la operación de quien llama (una venta, una orden, la pastilla) nunca escribe
+        la fila de estado. Si otro proceso tiene el bloqueo consultivo, ya está consultando: se usa lo guardado.
+        Devuelve True si consultó a ARCA.
+        """
+        try:
+            with bl_separate_env(self.env) as env:
+                if not bl_try_advisory_lock(env.cr, SHARED_PROBE_LOCK):
+                    return False
+                return env["bl.afip.status"]._bl_probe_locked(force=force, companies=companies)
+        except Exception:
+            _logger.exception("bl_afip_status: falló la consulta compartida a ARCA")
+            return False
+
+    @api.model
+    def _bl_probe_locked(self, force=False, companies=None):
+        """Parte de `_bl_shared_probe` que corre con el bloqueo tomado, en la conexión aparte."""
+        self._ensure_statuses(companies=companies)
+        due, _statuses = self._bl_due_statuses(force=force, companies=companies)
+        if not due:
+            return False
+        # Primero todas las consultas HTTP, sin escribir; después todas las escrituras juntas: los bloqueos de
+        # fila duran milisegundos y no los segundos que tarda ARCA. Cada dirección se consulta una vez aunque
+        # la compartan varias empresas.
+        results = {}
+        for status in due:
+            endpoint = status.endpoint or status._bl_resolve_endpoint(status.afip_ws, status.env_type)
+            if endpoint not in results:
+                results[endpoint] = status._do_http_probe()
+        # Un servicio caído vuelve a «Operativo» con el mismo criterio que la tarea de recuperación: HTTP y FEDummy.
+        # MEDIDO el 16/12 en el banco: con solo HTTP, el latido de las pastillas lo levantaba aunque FEDummy dijera que
+        # ARCA no estaba bien, y la venta siguiente volvía a fallar.
+        dummies = {}
+        for status in due:
+            endpoint = status.endpoint or status._bl_resolve_endpoint(status.afip_ws, status.env_type)
+            if status.state == "down" and status.afip_ws != "wsaa" and results[endpoint].get("ok"):
+                dummies[status.id] = status._do_dummy_probe()
+        for status in due:
+            endpoint = status.endpoint or status._bl_resolve_endpoint(status.afip_ws, status.env_type)
+            operation = "FEDummy" if status.id in dummies else "HTTPProbe"
+            result = dummies.get(status.id) or results[endpoint]
+            if result.get("ok"):
+                status._apply_success(operation=operation, server_status=result.get("server_status"),
+                                      response_time=results[endpoint].get("response_time"))
+            else:
+                status._apply_failure(result, operation=operation, response_time=results[endpoint].get("response_time"))
+        return True
+
     @api.model
     def _bl_test_block_active(self):
-        """True si hay un bloqueo de prueba vigente. Vencido = no bloqueado."""
+        """True si hay un bloqueo de prueba vigente. Vencido = no bloqueado.
+
+        Con el modo de prueba apagado no hay bloqueo, aunque quede uno guardado: sin el modo de prueba el botón no se ve
+        y no habría cómo levantarlo. La tarea de recuperación borra lo que quedó (y quita el firewall si lo había).
+        """
+        if not self._get_param("test_mode_enabled", False):
+            return False
         raw = self.env["ir.config_parameter"].sudo().get_param(TEST_BLOCK_PARAM)
         if not raw:
             return False
@@ -229,7 +323,9 @@ class BlAfipStatus(models.Model):
 
     @api.model
     def _ensure_statuses(self, companies=None):
-        statuses = self.browse()
+        # _get_status devuelve registros con sudo; el conjunto tiene que ser igual, porque desde la caja el pedido
+        # trae solo la empresa de la caja y leer la empresa de un estado de otra daba AccessError.
+        statuses = self.sudo().browse()
         for journal in self._fe_journals(companies=companies):
             statuses |= self._get_status(journal.company_id, journal.afip_ws)
         # WSAA autentica a todos los webservices: si se cae no hay token y no
@@ -342,7 +438,9 @@ class BlAfipStatus(models.Model):
             if app == db == auth == "OK":
                 return {"ok": True, "server_status": server_status}
             info = classify_afip_error(RuntimeError(f"FEDummy no OK: App={app} Db={db} Auth={auth}"))
-            info.update({"ok": False, "server_status": server_status, "response_excerpt": "", "http_status": False})
+            # ARCA contesta que sus servidores no están bien: es una caída, no un error de la factura.
+            info.update({"ok": False, "server_status": server_status, "response_excerpt": "", "http_status": False,
+                         "error_type": SERVICE_UNAVAILABLE})
             return info
         except Exception as error:
             info = classify_afip_error(error)
@@ -369,19 +467,21 @@ class BlAfipStatus(models.Model):
         document_type_id=False,
         degraded=False,
         response_time=None,
+        move_ref=False,
     ):
         self.ensure_one()
+        if move_id and not self.env["account.move"].browse(move_id).exists():
+            # Desde la conexión aparte, una factura que todavía no se confirmó (o que se revirtió) no existe:
+            # la clave foránea hacía fallar el incidente. MEDIDO: 59 «No se pudo registrar incidente ARCA».
+            move_id = False
         now = fields.Datetime.now()
         previous_state = self.state
         new_state = "down" if info.get("error_type") in SERVICE_DOWN_TYPES else "error"
 
         response_excerpt = info.get("excerpt") or info.get("response_excerpt") or ""
         http_status = info.get("http_status")
-
-        if previous_state != "down" and new_state == "down" and not response_excerpt:
-            evidence = self._probe_http(persist=False)
-            response_excerpt = evidence.get("response_excerpt") or evidence.get("excerpt") or response_excerpt
-            http_status = evidence.get("http_status") or http_status
+        # Sin consulta de evidencia: con ARCA colgado sumaba otra espera completa a la venta. La causa ya
+        # viene clasificada de la excepción; la próxima consulta compartida confirma el estado.
 
         values = {
             "state": new_state,
@@ -417,6 +517,7 @@ class BlAfipStatus(models.Model):
                 "response_excerpt": response_excerpt,
                 "journal_id": journal_id or False,
                 "move_id": move_id or False,
+                "move_ref": move_ref or False,
                 "document_type_id": document_type_id or False,
                 "degraded": degraded,
                 "test_mode": bool(info.get("test_mode")),
@@ -540,7 +641,7 @@ class BlAfipStatus(models.Model):
 
     def probe(self, level="http"):
         if level not in ("http", "dummy"):
-            raise UserError(_("Nivel de verificacion no soportado: %s") % level)
+            raise UserError(_("Nivel de verificación no soportado: %s") % level)
         results = []
         for status in self:
             if level == "dummy":
@@ -551,15 +652,14 @@ class BlAfipStatus(models.Model):
 
     @api.model
     def _bl_isolated_row_free(self, caller, company_id, afip_ws, env_type):
-        """Dice si el cursor aparte (`self`) puede tocar la fila de estado sin esperar al pedido.
+        """Dice si el cursor aparte (`self`) puede escribir la fila de estado.
 
-        `caller` es el modelo en el cursor del pedido que registra. Devuelve False cuando el pedido
-        creó o modificó la fila y todavía no lo confirmó: tocarla desde el cursor aparte es esperar
-        a una transacción que a su vez espera a ese cursor, y el proceso queda colgado hasta que
-        Odoo lo mata (limit_time_real). En ese caso se registra en la transacción del pedido.
-        MEDIDO el 2026-12-07 en una base nueva: el chequeo previo al primer ticket fiscal crea la
-        fila, el cursor aparte intenta crearla otra vez y espera; el pedido quedó 20 minutos
-        colgado, el punto de venta pasó a «Funcionalidad limitada» y el ticket no se guardó.
+        `caller` es el modelo en el cursor del pedido que registra. La operación de una venta ya no escribe la
+        fila (el freno solo lee y la consulta compartida va por su propia conexión): un bloqueo sobre ella es de
+        otra conexión aparte que confirma enseguida, y se lo espera hasta ISOLATED_LOCK_TIMEOUT.
+        Devuelve False si no se pudo tomar a tiempo, o si la fila la creó el pedido sin confirmarla: tocarla
+        desde aquí sería esperar a una transacción que a su vez espera a este cursor. MEDIDO el 2026-12-07 en
+        una base nueva: el pedido quedó 20 minutos colgado y el punto de venta pasó a «Funcionalidad limitada».
         """
         domain = self._status_domain(company_id, afip_ws, env_type)
         status = self.search(domain, limit=1)
@@ -573,13 +673,11 @@ class BlAfipStatus(models.Model):
         try:
             with self.env.cr.savepoint(flush=False):
                 self.env.cr.execute(
-                    "SELECT id FROM bl_afip_status WHERE id = %s FOR UPDATE NOWAIT",
+                    "SELECT id FROM bl_afip_status WHERE id = %s FOR UPDATE",
                     (status.id,),
                     log_exceptions=False,
                 )
         except pg_errors.LockNotAvailable:
-            # Fila modificada por una transacción sin confirmar: si es la del pedido, esperarla
-            # sería el mismo autobloqueo.
             return False
         return True
 
@@ -606,11 +704,20 @@ class BlAfipStatus(models.Model):
         company_id = company.id if isinstance(company, models.BaseModel) else int(company)
         journal_id = journal.id if journal else False
         move_id = move.id if move else False
+        move_ref = False
+        if move:
+            try:
+                move_ref = move._bl_sale_key()
+                if move.name and move.name != "/":
+                    move_ref = "%s %s" % (move_ref, move.name)
+            except Exception:
+                move_ref = "move:%s" % move.id
         document_type_id = document_type.id if document_type else False
         values = {
             "operation": operation,
             "journal_id": journal_id,
             "move_id": move_id,
+            "move_ref": move_ref,
             "document_type_id": document_type_id,
             "degraded": degraded,
             "response_time": response_time,
@@ -626,7 +733,14 @@ class BlAfipStatus(models.Model):
                     if isolated_model._bl_isolated_row_free(self, company_id, afip_ws, env_type):
                         status = isolated_model._get_status(company_id, afip_ws, env_type=env_type)
                         status._apply_failure(info, **values)
-                        return info
+                    else:
+                        # Nunca en la operación del pedido: esa escritura pendiente es la que chocaba con el
+                        # registro del CAE. El incidente queda en el log.
+                        _logger.warning(
+                            "bl_afip_status: fila de estado %s/%s tomada; incidente sin registrar: %s",
+                            company_id, afip_ws, info.get("summary"),
+                        )
+                return info
             env_type = self.env["res.company"]._get_environment_type()
             status = self._get_status(company_id, afip_ws, env_type=env_type)
             status._apply_failure(info, **values)
@@ -671,6 +785,11 @@ class BlAfipStatus(models.Model):
                             return True
                         status._apply_success(**values)
                         return True
+                    _logger.warning(
+                        "bl_afip_status: fila de estado %s/%s tomada; respuesta correcta sin registrar",
+                        company_id, afip_ws,
+                    )
+                return False
 
             env_type = self.env["res.company"]._get_environment_type()
             status = self._get_status(company_id, afip_ws, env_type=env_type)
@@ -691,24 +810,27 @@ class BlAfipStatus(models.Model):
 
     @api.model
     def _probe_if_stale(self, companies=None, ttl=None):
-        ttl_seconds = self._probe_ttl() if ttl is None else max(int(ttl), 0)
-        statuses = self._ensure_statuses(companies=companies)
-        now = fields.Datetime.now()
-        for status in statuses:
-            try:
-                stale = not status.last_check or (now - status.last_check) >= timedelta(seconds=ttl_seconds)
-                if stale:
-                    status._probe_http(persist=True)
-            except Exception:
-                _logger.exception("Error de sondeo stale ARCA")
-        return statuses
+        """Consulta vencida, por la consulta compartida (misma firma de antes: la usa el puente de Ventas).
+
+        `ttl=0` pide una consulta ya, como «Verificar ahora». Nada se escribe en la operación de quien llama.
+        """
+        force = ttl is not None and int(ttl) <= 0
+        self._bl_shared_probe(force=force, companies=companies)
+        domain = []
+        if companies:
+            company_ids = companies.ids if isinstance(companies, models.BaseModel) else list(companies)
+            domain = [("company_id", "in", company_ids)]
+        return self.sudo().search(domain)
 
     @api.model
     def _precheck_before_invoicing(self, moves):
-        if not self._get_param("precheck_on_invoice", True):
-            return self.browse()
+        """Freno de Validar: solo lee el estado guardado.
 
-        grouped = defaultdict(lambda: self.env["account.move"])
+        No consulta a ARCA, no crea la fila y no escribe nada en la operación de la venta: esa escritura pendiente
+        era la que chocaba con el registro del CAE. Sin fila de estado no frena: intenta facturar. Frena con el
+        servicio caído; un error de configuración lo informa el propio intento. Devuelve los estados que frenan.
+        """
+        keys = set()
         for move in moves:
             if (
                 move.company_id.country_id.code == "AR"
@@ -716,18 +838,14 @@ class BlAfipStatus(models.Model):
                 and move.move_type in ("out_invoice", "out_refund")
                 and move.journal_id.afip_ws
             ):
-                grouped[(move.company_id.id, move.journal_id.afip_ws)] |= move
-
+                keys.add((move.company_id.id, move.journal_id.afip_ws))
         results = self.browse()
-        ttl = self._probe_ttl()
-        now = fields.Datetime.now()
-        for (company_id, afip_ws), grouped_moves in grouped.items():
-            status = self._get_status(company_id, afip_ws)
-            stale = not status.last_check or (now - status.last_check) >= timedelta(seconds=ttl)
-            if stale:
-                status._probe_http(persist=True)
-                status = self._get_status(company_id, afip_ws)
-            if status.state in ("down", "error"):
+        if not keys:
+            return results
+        env_type = self.env["res.company"]._get_environment_type()
+        for company_id, afip_ws in keys:
+            status = self.sudo().search(self._status_domain(company_id, afip_ws, env_type), limit=1)
+            if status.state == "down":
                 results |= status
         return results
 
@@ -760,14 +878,23 @@ class BlAfipStatus(models.Model):
         params = self.env["ir.config_parameter"].sudo()
         raw = params.get_param(TEST_BLOCK_PARAM)
         if raw and not self._bl_test_block_active():
-            # El bloqueo de prueba vencio: se levanta solo.
-            if self._get_param("test_block_mode", "soft") == "firewall":
+            # El bloqueo de prueba vencio: se levanta solo, según el modo con el que se puso (el de Ajustes pudo cambiar
+            # mientras tanto). Si el firewall no se levanta, la marca queda y se reintenta en la vuelta siguiente.
+            lifted = True
+            if (params.get_param(TEST_BLOCK_MODE_PARAM) or self._get_param("test_block_mode", "soft")) == "firewall":
                 try:
                     self._bl_apply_firewall(False)
                 except Exception:
+                    lifted = False
                     _logger.exception("bl_afip_status: no se pudo levantar el bloqueo de firewall vencido")
-            params.set_param(TEST_BLOCK_PARAM, "")
-            _logger.info("bl_afip_status: MODO PRUEBA vencido y levantado automaticamente")
+            if lifted:
+                params.set_param(TEST_BLOCK_PARAM, "")
+                params.set_param(TEST_BLOCK_MODE_PARAM, "")
+                _logger.info("bl_afip_status: MODO PRUEBA vencido y levantado automaticamente")
+
+        if not bl_try_advisory_lock(self.env.cr, SHARED_PROBE_LOCK):
+            # Una pastilla o «Verificar ahora» está consultando ahora mismo: esa consulta alcanza.
+            return
 
         down_statuses = self.sudo().search([("state", "=", "down")])
         if not down_statuses:
@@ -868,6 +995,16 @@ class BlAfipStatus(models.Model):
                     "down_since": fields.Datetime.to_string(status.down_since) or "",
                     "message": status.last_error_message or "",
                     "failures": status.consecutive_failures,
+                    # La pastilla de la caja muestra el servicio de su empresa y su diario.
+                    "company_id": status.company_id.id,
+                    "afip_ws_code": status.afip_ws or "",
+                    "response_time": status.response_time or 0.0,
+                    "interval_seconds": status._bl_probe_interval(),
+                    "next_check_at": fields.Datetime.to_string(
+                        status.last_check + timedelta(seconds=status._bl_probe_interval())
+                    )
+                    if status.last_check
+                    else "",
                 }
             )
         if worst and level != "ok":
@@ -879,18 +1016,27 @@ class BlAfipStatus(models.Model):
             checked = fields.Datetime.to_string(worst.last_check) or ""
         elif worst:
             title = _("Servicio ARCA operativo")
-            message = _("La ultima verificacion fue correcta.")
+            message = _("La última verificación fue correcta.")
             app = worst.app_server_status or ""
             db = worst.db_server_status or ""
             auth = worst.auth_server_status or ""
             checked = fields.Datetime.to_string(worst.last_check) or ""
         else:
             title = _("Verificando ARCA")
-            message = _("Todavia no hay servicios ARCA verificados.")
+            message = _("Todavía no hay servicios ARCA verificados.")
             app = db = auth = checked = ""
         if test_info.get("active"):
             message = _("MODO PRUEBA (%s) - vence %s\n%s") % (test_mode, test_until or "-", message)
+        next_checks = [
+            status.last_check + timedelta(seconds=status._bl_probe_interval())
+            for status in statuses
+            if status.last_check
+        ]
         return {
+            "next_check_at": fields.Datetime.to_string(min(next_checks)) if next_checks else "",
+            "pos_down_mode": self._get_param("pos_down_mode", "block"),
+            "pos_warn_on_pay": self._get_param("pos_warn_on_pay", True),
+            "slow_threshold": self._get_param("slow_threshold_seconds", 5),
             "visible": True,
             "level": level,
             "title": title,
@@ -912,11 +1058,16 @@ class BlAfipStatus(models.Model):
     def get_systray_state(self):
         if not self.env.user._is_internal():
             return {"visible": False, "level": "loading", "services": []}
+        # La pastilla es el latido: sin pastillas abiertas no se consulta a ARCA.
+        self._bl_shared_probe(force=False)
         return self._systray_payload()
 
     @api.model
     def probe_now(self):
-        self._probe_if_stale(companies=self.env.companies, ttl=0)
+        """«Verificar ahora»: consulta ya, salvo que haya una consulta en curso o una muy reciente."""
+        if not self.env.user._is_internal():
+            return {"visible": False, "level": "loading", "services": []}
+        self._bl_shared_probe(force=True)
         return self._systray_payload()
 
     @api.model
@@ -924,7 +1075,7 @@ class BlAfipStatus(models.Model):
         action = "block" if blocked else "unblock"
         if not os.path.exists(BL_AFIP_FIREWALL_SCRIPT):
             raise UserError(
-                _("No se encontro el script %s. Instalalo en el servidor para usar el modo firewall.")
+                _("No se encontró el script %s. Instalalo en el servidor para usar el modo Firewall.")
                 % BL_AFIP_FIREWALL_SCRIPT
             )
         try:
@@ -937,12 +1088,12 @@ class BlAfipStatus(models.Model):
             )
         except FileNotFoundError as error:
             raise UserError(
-                _("No se encontro el script %s. Instalalo en el servidor para usar el modo firewall.")
+                _("No se encontró el script %s. Instalalo en el servidor para usar el modo Firewall.")
                 % BL_AFIP_FIREWALL_SCRIPT
             ) from error
         except subprocess.TimeoutExpired as error:
             raise UserError(
-                _("Timeout al aplicar el bloqueo por firewall. Revisa la conectividad y los permisos de sudo.")
+                _("El bloqueo por Firewall no respondió a tiempo. Revisá la conectividad y los permisos de sudo.")
             ) from error
         except subprocess.CalledProcessError as error:
             detail = (error.stderr or error.stdout or "").strip()[:300]
@@ -959,7 +1110,7 @@ class BlAfipStatus(models.Model):
         if not self.env.user.has_group("base.group_system"):
             raise UserError(_("Solo un administrador puede simular una caida de ARCA."))
         if not self._get_param("test_mode_enabled", False):
-            raise UserError(_("El modo de prueba esta deshabilitado. Activalo en Ajustes antes de usarlo."))
+            raise UserError(_("El modo de prueba está apagado. Activalo en Ajustes antes de usarlo."))
 
         params = self.env["ir.config_parameter"].sudo()
         currently_blocked = self._bl_test_block_active()
@@ -971,8 +1122,13 @@ class BlAfipStatus(models.Model):
 
         mode = self._get_param("test_block_mode", "soft")
 
-        if mode == "firewall":
-            self._bl_apply_firewall(target_blocked)
+        # Se levanta según el modo con el que se puso, no el de Ajustes de ahora: con el modo cambiado en el medio, la
+        # regla del firewall quedaba puesta y ARCA cortado sin que nada dijera que era la prueba.
+        if target_blocked and mode == "firewall":
+            self._bl_apply_firewall(True)
+        elif not target_blocked and (params.get_param(TEST_BLOCK_MODE_PARAM) or mode) == "firewall":
+            self._bl_apply_firewall(False)
+        params.set_param(TEST_BLOCK_MODE_PARAM, mode if target_blocked else "")
 
         if target_blocked:
             minutes = self._get_param("test_block_minutes", 15) or 15

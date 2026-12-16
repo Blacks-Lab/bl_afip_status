@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<templates xml:space="preserve">
+
+    <t t-name="bl_afip_status_pos.PendingDialog">
+        <Dialog header="false" footer="false" size="'md'" contentClass="'bl-afip-pos-aviso'" withBodyPadding="false">
+            <div class="bl-afip-av-cab bl-afip-av-cab-amb" t-if="props.refund">Nota de crédito en espera</div>
+            <div class="bl-afip-av-cab bl-afip-av-cab-amb" t-else="">Factura en espera</div>
+            <div class="bl-afip-av-cuerpo">
+                <t t-if="props.refund">La devolución quedó hecha. La nota de crédito de <t t-esc="props.amount"/> queda en espera y sale sola con su CAE cuando ARCA vuelva.</t>
+                <t t-else="">La venta quedó cobrada. La factura de <t t-esc="props.amount"/> queda en espera y sale sola con su CAE cuando ARCA vuelva.</t>
+                <div class="bl-afip-av-dato">Facturas en espera en esta caja: <t t-esc="props.pending"/></div>
+            </div>
+            <div class="bl-afip-av-pie">
+                <button class="bl-afip-bt bl-afip-bt-pri" t-ref="ok" t-on-click="accept">Aceptar</button>
+            </div>
+        </Dialog>
+    </t>
+
+</templates>

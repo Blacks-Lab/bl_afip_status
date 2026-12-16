@@ -5,6 +5,9 @@ import { Component, onWillStart, onWillUnmount, useExternalListener, useRef, use
 import { registry } from "@web/core/registry";
 import { useService } from "@web/core/utils/hooks";
 import { _t } from "@web/core/l10n/translation";
+import { deserializeDateTime } from "@web/core/l10n/dates";
+
+const { DateTime } = luxon;
 
 // Refresco adaptativo: este servidor puede correr sin workers y el bus no
 // siempre es confiable, por eso el chip nunca depende solo del push.
@@ -90,7 +93,7 @@ export class BlAfipStatusSystray extends Component {
             case "warning":
                 return _t("ARCA ALERTA");
             case "down":
-                return _t("ARCA CAIDO");
+                return _t("ARCA CAÍDO");
             case "error":
                 return _t("ARCA REVISAR");
             default:
@@ -102,9 +105,9 @@ export class BlAfipStatusSystray extends Component {
         const app = this.state.app_status || "-";
         const db = this.state.db_status || "-";
         const auth = this.state.auth_status || "-";
-        const checked = this.state.checked_at || "-";
+        const checked = this.fmtWhen(this.state.checked_at) || "-";
         const testLine = this.state.test_block_active
-            ? `MODO PRUEBA (${this.state.test_block_mode || "soft"}) - vence ${this.state.test_block_until || "-"}\n`
+            ? `MODO PRUEBA (${this.state.test_block_mode || "soft"}) - vence ${this.fmtWhen(this.state.test_block_until) || "-"}\n`
             : "";
         const message = this.state.message || "";
         const baseMessage = message.startsWith("MODO PRUEBA")
@@ -131,6 +134,44 @@ export class BlAfipStatusSystray extends Component {
 
     chipClassFor(level) {
         return CHIP_CLASS_BY_LEVEL[level] || CHIP_CLASS_BY_LEVEL.loading;
+    }
+
+    /** Fecha del servidor (UTC) en la hora local, «dd/MM HH:mm». */
+    fmtWhen(value) {
+        const dt = this._toLocal(value);
+        return dt ? dt.toFormat("dd/MM HH:mm") : "";
+    }
+
+    /** «Próxima comprobación» del detalle: la hora y cada cuánto, según el estado del servicio. */
+    nextCheck(service) {
+        const dt = this._toLocal(service.next_check_at);
+        if (!dt) {
+            return _t("al abrir");
+        }
+        if (dt <= DateTime.now()) {
+            return _t("en unos segundos");
+        }
+        const seconds = Number(service.interval_seconds) || 0;
+        let every = "";
+        if (seconds === 60) {
+            every = _t("cada minuto");
+        } else if (seconds > 0 && seconds % 60 === 0) {
+            every = _t("cada %s min", seconds / 60);
+        } else if (seconds > 0) {
+            every = _t("cada %s s", seconds);
+        }
+        return every ? `${dt.toFormat("HH:mm")} (${every})` : dt.toFormat("HH:mm");
+    }
+
+    _toLocal(value) {
+        if (!value) {
+            return null;
+        }
+        try {
+            return deserializeDateTime(value);
+        } catch {
+            return null;
+        }
     }
 
     _schedulePoll() {
@@ -195,8 +236,8 @@ export class BlAfipStatusSystray extends Component {
             );
         } else if (payload && payload.event === "down") {
             this.notification.add(
-                _t("ARCA no esta respondiendo. La emision de comprobantes electronicos puede fallar."),
-                { type: "warning", title: _t("Servicio ARCA caido") }
+                _t("ARCA no está respondiendo. La emisión de comprobantes electrónicos puede fallar."),
+                { type: "warning", title: _t("Servicio ARCA caído") }
             );
         }
     }
@@ -240,15 +281,17 @@ export class BlAfipStatusSystray extends Component {
             this._apply(data);
             this.notification.add(
                 this.state.test_block_active
-                    ? _t("Simulacion de caida ARCA activada.")
-                    : _t("Simulacion de caida ARCA desactivada."),
+                    ? _t("Simulación de caída de ARCA activada.")
+                    : _t("Simulación de caída de ARCA desactivada."),
                 { type: this.state.test_block_active ? "warning" : "success" }
             );
         } catch (error) {
             console.warn("bl_afip_status: fallo el toggle de simulacion", error);
-            this.notification.add(_t("No se pudo cambiar el modo de prueba de ARCA."), {
+            // El servidor dice por qué (por ejemplo, falta el script del modo Firewall): se muestra.
+            const reason = error?.data?.message;
+            this.notification.add(reason || _t("No se pudo cambiar el modo de prueba de ARCA."), {
                 type: "danger",
-                title: _t("Error de simulacion"),
+                title: _t("Error de simulación"),
             });
         } finally {
             this.state.loading = false;

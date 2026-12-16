@@ -4,7 +4,9 @@
          Cuelga directo del ítem, por el id externo propio que anota hooks.py antes de que se cargue este archivo.
          Todas las secciones llevan la misma prioridad: el orden en pantalla es el de instalación, y de ese
          orden sale el número de la tarjeta (models/blacklabs_config.py). El número no se escribe acá.
-         Las 8 opciones guardan su valor en parámetros del sistema (bl_afip_status.*): cambiar esta vista no los toca. -->
+         Las opciones guardan su valor en parámetros del sistema (bl_afip_status.*): cambiar esta vista no los toca.
+         La parte de la caja (debajo de la opción 2 y las opciones 8 y 9) la agrega el complemento de Punto de venta
+         en los dos lugares marcados con id; sin él queda la nota «Punto de venta no está instalado». -->
     <record id="res_config_settings_view_form_bl_afip_status" model="ir.ui.view">
         <field name="name">res.config.settings.view.form.blacklabs.bl_afip_status</field>
         <field name="model">res.config.settings</field>
@@ -12,91 +14,133 @@
         <field name="inherit_id" ref="bl_afip_status.blacklabs_config_app"/>
         <field name="arch" type="xml">
             <xpath expr="//app[@name='blacklabs_config']" position="inside">
-                <block title="BlackLabs - Estado ARCA" id="bl_afip_status_block">
+                <block title="BlackLabs - Estado ARCA" id="bl_afip_status_block" groups="base.group_system">
                     <div class="o_bl_afip_status_settings">
                         <div class="cfg-cab">
                             <span class="cfg-num"/>
                             <div>
                                 <div class="cfg-nombre">Estado ARCA</div>
-                                <div class="cfg-sub">Monitoreo del servicio de ARCA para la facturación electrónica: cuándo se sondea y qué pasa si está caído.</div>
+                                <div class="cfg-sub">Cuidado de la facturación electrónica: qué pasa si ARCA no responde y cuándo se le consulta.</div>
                             </div>
                         </div>
-                        <div class="cfg-grid">
-                            <div class="cfg-op">
-                                <div class="cfg-op-num">1</div>
-                                <div class="cfg-op-cuerpo">
-                                    <div class="cfg-op-tit">Sondear ARCA al crear orden de venta</div>
-                                    <div class="cfg-interruptor">
-                                        <field name="bl_afip_probe_on_sale_order" widget="boolean_toggle" options="{'autosave': False}"/>
+                        <div class="cfg-cols">
+                            <div class="cfg-col">
+                                <div class="cfg-grupo-col">Al facturar</div>
+                                <div class="cfg-op">
+                                    <div class="cfg-op-num">1</div>
+                                    <div class="cfg-op-cuerpo">
+                                        <div class="cfg-op-tit">Comprobar el estado antes de facturar</div>
+                                        <div class="cfg-candado">🔒 Siempre activo: lee el estado guardado, no le hace una consulta aparte a ARCA.</div>
+                                    </div>
+                                </div>
+                                <div class="cfg-op">
+                                    <div class="cfg-op-num">2</div>
+                                    <div class="cfg-op-cuerpo">
+                                        <div class="cfg-op-linea">
+                                            <div class="cfg-op-tit">Frenar Validar cuando ARCA esté caído</div>
+                                            <field name="bl_afip_block_invoice_when_down" widget="boolean_toggle" options="{'autosave': False}"/>
+                                        </div>
+                                        <div class="cfg-op-ayuda">En la caja y en las facturas del sistema, con aviso. Se destraba solo cuando ARCA vuelve.</div>
+                                        <div id="bl_afip_cfg_caja_modo"/>
+                                    </div>
+                                </div>
+                                <div class="cfg-op">
+                                    <div class="cfg-op-num">3</div>
+                                    <div class="cfg-op-cuerpo">
+                                        <div class="cfg-op-linea">
+                                            <div class="cfg-op-tit">Espera máxima de una respuesta de ARCA</div>
+                                            <span class="cfg-num-campo"><field name="bl_afip_http_timeout" class="cfg-corto"/> <span class="cfg-unidad">segundos</span></span>
+                                        </div>
+                                        <div class="cfg-op-ayuda">Pasado ese tiempo, la caja avisa. Valor recomendado: 8.</div>
+                                    </div>
+                                </div>
+                                <div class="cfg-op">
+                                    <div class="cfg-op-num">4</div>
+                                    <div class="cfg-op-cuerpo">
+                                        <div class="cfg-op-tit">Ante un error, preguntar a ARCA si la factura salió</div>
+                                        <div class="cfg-candado">🔒 Siempre activo: si salió, se guarda con su CAE; si no salió, se reintenta una sola vez. Evita facturas perdidas y dobles.</div>
+                                    </div>
+                                </div>
+                                <div class="cfg-grupo-col">Consultas a ARCA</div>
+                                <div class="cfg-op">
+                                    <div class="cfg-op-num">5</div>
+                                    <div class="cfg-op-cuerpo">
+                                        <div class="cfg-op-linea">
+                                            <div class="cfg-op-tit">Con ARCA operativo, consultar cada</div>
+                                            <span class="cfg-num-campo"><field name="bl_afip_probe_ttl_minutes" class="cfg-corto"/> <span class="cfg-unidad">minutos</span></span>
+                                        </div>
+                                        <div class="cfg-op-ayuda">Una sola consulta para todas las pastillas, y solo mientras haya alguna abierta.</div>
+                                    </div>
+                                </div>
+                                <div class="cfg-op">
+                                    <div class="cfg-op-num">6</div>
+                                    <div class="cfg-op-cuerpo">
+                                        <div class="cfg-op-linea">
+                                            <div class="cfg-op-tit">Con ARCA caído, volver a probar cada</div>
+                                            <span class="cfg-num-campo"><field name="bl_afip_probe_interval_down_seconds" class="cfg-corto"/> <span class="cfg-unidad">segundos</span></span>
+                                        </div>
+                                        <div class="cfg-op-ayuda">Cuando responde, todas las pastillas vuelven a verde y Validar se destraba.</div>
                                     </div>
                                 </div>
                             </div>
-                            <div class="cfg-op">
-                                <div class="cfg-op-num">2</div>
-                                <div class="cfg-op-cuerpo">
-                                    <div class="cfg-op-tit">Verificar ARCA antes de pedir CAE</div>
-                                    <div class="cfg-interruptor">
-                                        <field name="bl_afip_precheck_on_invoice" widget="boolean_toggle" options="{'autosave': False}"/>
+                            <div class="cfg-col">
+                                <div class="cfg-grupo-col">Ventas</div>
+                                <div class="cfg-op">
+                                    <div class="cfg-op-num">7</div>
+                                    <div class="cfg-op-cuerpo">
+                                        <div class="cfg-op-linea">
+                                            <div class="cfg-op-tit">Consultar a ARCA al crear una orden de venta</div>
+                                            <field name="bl_afip_probe_on_sale_order" widget="boolean_toggle" options="{'autosave': False}"/>
+                                        </div>
                                     </div>
                                 </div>
-                            </div>
-                            <div class="cfg-op">
-                                <div class="cfg-op-num">3</div>
-                                <div class="cfg-op-cuerpo">
-                                    <div class="cfg-op-tit">Bloquear emisión cuando ARCA esté caído</div>
-                                    <div class="cfg-interruptor">
-                                        <field name="bl_afip_block_invoice_when_down" widget="boolean_toggle" options="{'autosave': False}"/>
+                                <div id="bl_afip_cfg_caja">
+                                    <div class="cfg-sinpv">Punto de venta no está instalado: la parte de caja no aparece. Si se instala después, se habilita sola.</div>
+                                </div>
+                                <div class="cfg-grupo-col">Comprobantes faltantes</div>
+                                <div class="cfg-op">
+                                    <div class="cfg-op-num">10</div>
+                                    <div class="cfg-op-cuerpo">
+                                        <div class="cfg-op-tit">Buscar comprobantes que ARCA autorizó y Odoo no tiene</div>
+                                        <div class="cfg-op-ayuda">A pedido: no consulta nada si nadie lo usa. Solo informa, no crea ni cambia comprobantes.</div>
+                                        <button name="action_bl_afip_open_missing" type="object" string="Buscar faltantes…"
+                                            class="cfg-btn" groups="account.group_account_manager"/>
                                     </div>
                                 </div>
-                            </div>
-                            <div class="cfg-op">
-                                <div class="cfg-op-num">4</div>
-                                <div class="cfg-op-cuerpo">
-                                    <div class="cfg-op-tit">TTL de sondeo</div>
-                                    <div class="cfg-fila">
-                                        <field name="bl_afip_probe_ttl_seconds" class="cfg-corto"/>
-                                        <span class="cfg-unidad">segundos</span>
+                                <div class="cfg-grupo-col">Modo de prueba</div>
+                                <div class="cfg-op">
+                                    <div class="cfg-op-num">11</div>
+                                    <div class="cfg-op-cuerpo">
+                                        <div class="cfg-op-linea">
+                                            <div class="cfg-op-tit">Habilitar modo de prueba (simulación de caída)</div>
+                                            <field name="bl_afip_test_mode_enabled" widget="boolean_toggle" options="{'autosave': False}"/>
+                                        </div>
+                                        <div class="cfg-op-ayuda">Botón de bloqueo en la barra del sistema, solo para el administrador.</div>
                                     </div>
                                 </div>
-                            </div>
-                            <div class="cfg-op">
-                                <div class="cfg-op-num">5</div>
-                                <div class="cfg-op-cuerpo">
-                                    <div class="cfg-op-tit">Timeout HTTP</div>
-                                    <div class="cfg-fila">
-                                        <field name="bl_afip_http_timeout" class="cfg-corto"/>
-                                        <span class="cfg-unidad">segundos</span>
+                                <div class="cfg-op" invisible="not bl_afip_test_mode_enabled">
+                                    <div class="cfg-op-num">12</div>
+                                    <div class="cfg-op-cuerpo">
+                                        <div class="cfg-op-tit">Modo de simulación</div>
+                                        <field name="bl_afip_test_block_mode" widget="radio" options="{'horizontal': true}" class="cfg-mod"/>
                                     </div>
                                 </div>
-                            </div>
-                            <div class="cfg-grupo">Modo de prueba</div>
-                            <div class="cfg-op">
-                                <div class="cfg-op-num">6</div>
-                                <div class="cfg-op-cuerpo">
-                                    <div class="cfg-op-tit">Habilitar modo de prueba (simulación de caída)</div>
-                                    <div class="cfg-op-ayuda">Habilita el botón de bloqueo en la barra superior para simular una caída de ARCA. Solo lo ve el administrador del sistema.</div>
-                                    <div class="cfg-interruptor">
-                                        <field name="bl_afip_test_mode_enabled" widget="boolean_toggle" options="{'autosave': False}"/>
+                                <div class="cfg-op" invisible="not bl_afip_test_mode_enabled">
+                                    <div class="cfg-op-num">13</div>
+                                    <div class="cfg-op-cuerpo">
+                                        <div class="cfg-op-linea">
+                                            <div class="cfg-op-tit">Minutos hasta el desbloqueo automático</div>
+                                            <span class="cfg-num-campo"><field name="bl_afip_test_block_minutes" class="cfg-corto"/></span>
+                                        </div>
                                     </div>
                                 </div>
-                            </div>
-                            <div class="cfg-op" invisible="not bl_afip_test_mode_enabled">
-                                <div class="cfg-op-num">7</div>
-                                <div class="cfg-op-cuerpo">
-                                    <div class="cfg-op-tit">Modo de simulación</div>
-                                    <div class="cfg-op-ayuda">soft no toca la red. firewall corta el tráfico real hacia ARCA y requiere el script instalado en el servidor.</div>
-                                    <div class="cfg-fila">
-                                        <field name="bl_afip_test_block_mode" class="cfg-lista"/>
-                                    </div>
-                                </div>
-                            </div>
-                            <div class="cfg-op" invisible="not bl_afip_test_mode_enabled">
-                                <div class="cfg-op-num">8</div>
-                                <div class="cfg-op-cuerpo">
-                                    <div class="cfg-op-tit">Minutos hasta el desbloqueo automático</div>
-                                    <div class="cfg-fila">
-                                        <field name="bl_afip_test_block_minutes" class="cfg-corto"/>
-                                        <span class="cfg-unidad">minutos</span>
+                                <div class="cfg-op">
+                                    <div class="cfg-op-num">14</div>
+                                    <div class="cfg-op-cuerpo">
+                                        <div class="cfg-op-linea">
+                                            <div class="cfg-op-tit">Encender ARCA ALERTA si tarda más de</div>
+                                            <span class="cfg-num-campo"><field name="bl_afip_slow_threshold_seconds" class="cfg-corto"/> <span class="cfg-unidad">segundos</span></span>
+                                        </div>
                                     </div>
                                 </div>
                             </div>

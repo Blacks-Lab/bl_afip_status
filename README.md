@@ -1,42 +1,76 @@
 # bl_afip_status
 
-Repositorio BlackLabs para soporte y monitoreo de disponibilidad ARCA/AFIP en Odoo 18.
+Repositorio BlackLabs para el estado de servicio de ARCA/AFIP en Odoo 18: monitoreo, degradación controlada de la
+facturación electrónica, custodia de cada CAE y facturas en espera en el Punto de venta.
 
-## Modulos incluidos
+## Módulos incluidos
 
-- bl_afip_status: modulo principal (estado ARCA, incidentes, degradacion controlada, systray).
-- bl_afip_status_sale: puente opcional para sondeo reactivo en creacion de orden de venta.
+- **bl_afip_status** (18.0.1.2.0): módulo principal. Estado de WSAA y WSFE, incidentes, pastilla en la barra superior,
+  freno de *Validar* con ARCA caído, custodia de CAE y búsqueda de comprobantes que ARCA autorizó y Odoo no tiene.
+- **bl_afip_status_pos** (18.0.1.0.0): complemento para el Punto de venta. Se instala solo si el Punto de venta está
+  instalado; si el Punto de venta se instala después, se habilita automáticamente.
+- **bl_afip_status_sale**: puente opcional que consulta a ARCA al crear una orden de venta.
 
-## Requisitos funcionales
+## Requisitos
 
 - Odoo 18.
-- Dependencia fiscal: l10n_ar_afipws_fe (adhoc).
+- Dependencia fiscal: `l10n_ar_afipws_fe` (adhoc).
 
-## Se puede replicar en cualquier Odoo?
+## Qué hace
 
-Si. El modulo es replicable en cualquier Odoo 18 con sus dependencias.
+### Estado de ARCA sin consultas de más
 
-Detalle importante:
+- Una sola consulta de estado compartida por la pastilla del sistema y la de la caja: no se pisan entre sí.
+- Con ARCA operativo, el estado se renueva cada cierto tiempo (configurable); con ARCA caído, la tarea de recuperación
+  vuelve a probar cada minuto y se apaga sola cuando el servicio vuelve.
+- Si ARCA responde, pero lento, se enciende **ARCA ALERTA** (umbral configurable).
+- Al facturar no se hace una consulta aparte: el freno lee el estado guardado.
 
-- Modo normal y modo de prueba soft: funcionan solo con instalar/actualizar los modulos.
-- Modo de prueba firewall: requiere instalacion manual de script + sudoers con root.
+### Ningún CAE se pierde
 
-Es decir: sin permisos manuales, el modulo funciona completo excepto la variante firewall.
+- Cada pedido de CAE queda en **custodia** antes de escribirse en la factura. Si la operación de Odoo se revierte después
+  de que ARCA autorizó (por ejemplo, por un choque entre transacciones), el CAE no se pierde: la venta lo adopta al
+  reintentar y no se pide un número nuevo.
+- Ante una respuesta dudosa, primero se pregunta a ARCA si el comprobante ya existe y recién después se reintenta.
+- **Comprobantes faltantes**: asistente que compara lo autorizado en ARCA con lo que tiene Odoo y muestra el detalle.
 
-## Modos de prueba de caida ARCA
+### Punto de venta (bl_afip_status_pos)
 
-El modulo tiene dos modos de simulacion:
+- Pastilla compacta en la barra de la caja con el mismo estado que el sistema.
+- Aviso al tocar *Pago* con ARCA caído, antes de llegar a la pantalla de cobro.
+- Con ARCA caído, la caja puede **frenar** el cobro o **cobrar y dejar la factura en espera**.
+- Las facturas en espera salen solas cuando ARCA vuelve, en tandas configurables, con la fecha del cobro o, si ARCA ya
+  no la acepta, con la del día.
+- Aviso al abrir una caja con el diario de facturación mal configurado.
 
-- soft (default): simula HTTP 503 sin tocar la red.
-- firewall: bloquea salida HTTPS hacia ARCA/AFIP con script del sistema.
+## Ajustes
 
-Guardas obligatorias implementadas:
+En Ajustes, pestaña BlackLabs:
 
-- Solo base.group_system puede activar/desactivar.
-- El modo de prueba debe estar habilitado por configuracion (test_mode_enabled).
-- Todo bloqueo tiene expiracion automatica (test_block_minutes).
-- Los incidentes de prueba se marcan con test_mode=True.
-- Si falta el script firewall, se rechaza con UserError y no cae a soft en silencio.
+| Ajuste | Valor de fábrica |
+|---|---|
+| Frenar *Validar* cuando ARCA esté caído | sí |
+| Espera máxima de una respuesta de ARCA | 8 s |
+| Con ARCA operativo, consultar cada | 5 min |
+| Con ARCA caído, volver a probar cada | 60 s |
+| Encender ARCA ALERTA si tarda más de | 5 s |
+| Consultar a ARCA al crear una orden de venta (con el puente de Ventas) | sí |
+| Qué hace la caja con ARCA caído | frenar |
+| Avisar al tocar *Pago* con ARCA caído | sí |
+| Las facturas en espera salen solas cuando ARCA vuelve | sí |
+| Modo de prueba (habilitar, modo soft o firewall, minutos) | apagado |
+
+Desde la 18.0.1.2.0 ya no existe el ajuste «Verificar ARCA antes de pedir CAE»: esa consulta aparte al facturar era la
+que podía chocar con el pedido del CAE.
+
+## Modos de prueba de caída de ARCA
+
+- **soft** (por defecto): simula HTTP 503 sin tocar la red.
+- **firewall**: bloquea la salida HTTPS hacia ARCA/AFIP con un script del sistema.
+
+Guardas: solo un administrador del sistema puede activarlo, tiene que estar habilitado en Ajustes, todo bloqueo vence
+solo, los incidentes de prueba quedan marcados y, si falta el script del modo firewall, se rechaza sin caer a soft en
+silencio.
 
 ## Instalacion manual obligatoria para modo firewall (root)
 
@@ -73,62 +107,12 @@ Por eso los pasos de owner/permisos no son cosmeticos:
 - Si el script quedara escribible por odoo18, ese usuario podria escalar a root modificando su contenido.
 - Si sudoers no queda root:root 440, se abre riesgo de manipulacion o de ruptura de sudo.
 
-## Ajustes (estructura actual)
+## Instalación y actualización
 
-En la configuracion se separo en dos bloques:
+1. Detener el servicio de Odoo.
+2. Actualizar con `--stop-after-init` los módulos involucrados (`-u bl_afip_status`; en una base con Punto de venta,
+   `-i bl_afip_status_pos` la primera vez).
+3. Iniciar el servicio.
 
-- BlackLabs - Estado ARCA:
-  - bl_afip_probe_on_sale_order
-  - bl_afip_precheck_on_invoice
-  - bl_afip_block_invoice_when_down
-  - bl_afip_probe_ttl_seconds
-  - bl_afip_http_timeout
-- BlackLabs - Estado ARCA: modo de prueba:
-  - bl_afip_test_mode_enabled
-  - bl_afip_test_block_mode (visible solo si test_mode_enabled)
-  - bl_afip_test_block_minutes (visible solo si test_mode_enabled)
-
-El gate del boton de bloqueo NO se relaja: solo aparece cuando test_mode_enabled esta activo y el usuario tiene permisos de administrador de sistema.
-
-## Ultimas mejoras agregadas
-
-### Soporte transaccional y concurrencia
-
-- Refactor de registro de estado/incidente con isolated condicional:
-  - isolated=True solo donde se necesita cursor separado (lectura de comprobantes y pedido de CAE).
-  - isolated=False en toggle, probe_now, cron y sondeo reactivo para evitar colisiones entre transacciones.
-- response_time se persiste en el mismo write de estado (se elimino el escritor separado que causaba colisiones).
-- Eliminacion de commits manuales en el flujo del modulo para no romper transacciones de negocio.
-
-### Toggle de prueba idempotente
-
-- bl_toggle_test_block ahora acepta destino explicito blocked.
-- Si ya esta en el estado pedido, no hace cambios (idempotencia ante retries de Odoo).
-- El systray envia el estado deseado (target) en lugar de flip ciego.
-
-### Puente de ajustes y visibilidad
-
-- Se corrigio la invisibilidad del modo de prueba en BlackLabs.
-- En este entorno, la estrategia move fallo por ParseError en herencia de vistas;
-  por eso se dejo fallback estable con remove-native + redeclaracion en bridge.
-- Se documenta deuda tecnica: cualquier nuevo setting del bloque original debe replicarse en el bridge mientras se mantenga ese fallback.
-
-### Logging operativo
-
-- Las lineas de MODO PRUEBA ACTIVADO/DESACTIVADO/VENCIDO pasaron a INFO.
-- Se conservaron en WARNING solo las anomalias reales (locks de cron y contingencias).
-
-### Firewall listo para produccion
-
-- Script y sudoers instalados con hardening (root:root + 755/440).
-- Validacion de sudoers con visudo -c y ejecucion sudo -n verificada.
-
-## Instalacion/upgrade de modulos
-
-Secuencia recomendada:
-
-1. stop del servicio Odoo.
-2. upgrade con stop-after-init de los modulos involucrados.
-3. start del servicio Odoo.
-
-No usar reload en caliente para cambios Python/OWL: puede dejar desfasajes entre backend y frontend.
+No usar recarga en caliente para cambios de Python u OWL: puede dejar desfasados el servidor y la interfaz. Las cajas
+abiertas tienen que recargarse para tomar la pastilla nueva.

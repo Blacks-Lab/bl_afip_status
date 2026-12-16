@@ -5,3 +5,6 @@ access_bl_afip_status_internal_user,bl.afip.status internal user,model_bl_afip_s
 access_bl_afip_incident_internal_user,bl.afip.incident internal user,model_bl_afip_incident,base.group_user,1,0,0,0
 access_bl_afip_status_manager,bl.afip.status manager,model_bl_afip_status,account.group_account_manager,1,1,1,1
 access_bl_afip_incident_manager,bl.afip.incident manager,model_bl_afip_incident,account.group_account_manager,1,1,1,1
+access_bl_afip_cae_custody_manager,bl.afip.cae.custody manager,model_bl_afip_cae_custody,account.group_account_manager,1,0,0,0
+access_bl_afip_missing_wizard_manager,bl.afip.missing.wizard manager,model_bl_afip_missing_wizard,account.group_account_manager,1,1,1,1
+access_bl_afip_missing_line_manager,bl.afip.missing.line manager,model_bl_afip_missing_line,account.group_account_manager,1,1,1,1

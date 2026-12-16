@@ -1,10 +1,10 @@
 from . import models
+from . import wizards
 from .hooks import pre_init_hook
 
-# Valores de fábrica de los tres controles y de los dos tiempos del sondeo.
+# Valores de fábrica de los dos controles y de los dos tiempos del sondeo.
 _BL_DE_FABRICA = {
     "probe_on_sale_order": "True",
-    "precheck_on_invoice": "True",
     "block_invoice_when_down": "True",
     "probe_ttl_seconds": "300",
     "http_timeout": "8",

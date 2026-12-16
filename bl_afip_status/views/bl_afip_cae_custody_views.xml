@@ -1,0 +1,113 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="view_bl_afip_cae_custody_list" model="ir.ui.view">
+        <field name="name">bl.afip.cae.custody.list</field>
+        <field name="model">bl.afip.cae.custody</field>
+        <field name="arch" type="xml">
+            <list create="false" edit="false" delete="false"
+                  decoration-danger="state == 'mismatch'"
+                  decoration-warning="state in ('requesting', 'authorized')"
+                  decoration-muted="state == 'rejected'">
+                <field name="requested_at"/>
+                <field name="company_id" groups="base.group_multi_company"/>
+                <field name="sale_key"/>
+                <field name="document_code"/>
+                <field name="pos_number"/>
+                <field name="number"/>
+                <field name="move_name"/>
+                <field name="cae"/>
+                <field name="amount_total"/>
+                <field name="currency_id" column_invisible="True"/>
+                <field name="source"/>
+                <field name="state"/>
+            </list>
+        </field>
+    </record>
+
+    <record id="view_bl_afip_cae_custody_form" model="ir.ui.view">
+        <field name="name">bl.afip.cae.custody.form</field>
+        <field name="model">bl.afip.cae.custody</field>
+        <field name="arch" type="xml">
+            <form create="false" edit="false" delete="false">
+                <header>
+                    <field name="state" widget="statusbar" statusbar_visible="requesting,authorized,applied"/>
+                </header>
+                <sheet>
+                    <group>
+                        <group string="Venta">
+                            <field name="sale_key"/>
+                            <field name="company_id"/>
+                            <field name="env_type"/>
+                            <field name="source"/>
+                            <field name="move_name"/>
+                            <field name="move_id_int"/>
+                            <field name="amount_total"/>
+                            <field name="currency_id" invisible="1"/>
+                            <field name="partner_vat"/>
+                            <field name="invoice_date"/>
+                        </group>
+                        <group string="ARCA">
+                            <field name="afip_ws"/>
+                            <field name="pos_number"/>
+                            <field name="document_code"/>
+                            <field name="number"/>
+                            <field name="cae"/>
+                            <field name="cae_due_date"/>
+                            <field name="afip_result"/>
+                            <field name="requested_at"/>
+                            <field name="authorized_at"/>
+                            <field name="applied_at"/>
+                        </group>
+                    </group>
+                    <group>
+                        <field name="note"/>
+                    </group>
+                    <group groups="base.group_system">
+                        <field name="xml_request" widget="text"/>
+                        <field name="xml_response" widget="text"/>
+                    </group>
+                </sheet>
+            </form>
+        </field>
+    </record>
+
+    <record id="view_bl_afip_cae_custody_search" model="ir.ui.view">
+        <field name="name">bl.afip.cae.custody.search</field>
+        <field name="model">bl.afip.cae.custody</field>
+        <field name="arch" type="xml">
+            <search>
+                <field name="sale_key"/>
+                <field name="cae"/>
+                <field name="move_name"/>
+                <field name="number"/>
+                <filter name="filter_pending" string="Sin aplicar"
+                        domain="[('state', 'in', ('requesting', 'authorized'))]"/>
+                <filter name="filter_mismatch" string="Con error" domain="[('state', '=', 'mismatch')]"/>
+                <filter name="filter_applied" string="Aplicadas" domain="[('state', '=', 'applied')]"/>
+                <filter name="filter_rejected" string="Rechazadas" domain="[('state', '=', 'rejected')]"/>
+                <group expand="0" string="Agrupar por">
+                    <filter name="group_state" string="Estado" context="{'group_by': 'state'}"/>
+                    <filter name="group_source" string="Origen" context="{'group_by': 'source'}"/>
+                </group>
+            </search>
+        </field>
+    </record>
+
+    <record id="action_bl_afip_cae_custody" model="ir.actions.act_window">
+        <field name="name">CAE en custodia</field>
+        <field name="res_model">bl.afip.cae.custody</field>
+        <field name="view_mode">list,form</field>
+        <field name="search_view_id" ref="view_bl_afip_cae_custody_search"/>
+        <field name="help" type="html">
+            <p>Cada pedido de CAE queda anotado acá antes de llamar a ARCA, y el CAE se guarda apenas llega.
+            Así una venta nunca pierde su CAE ni recibe dos.</p>
+        </field>
+    </record>
+
+    <menuitem id="menu_bl_afip_cae_custody"
+              name="CAE en custodia"
+              parent="menu_bl_afip_status_root"
+              action="action_bl_afip_cae_custody"
+              sequence="30"
+              groups="account.group_account_manager"/>
+</odoo>
