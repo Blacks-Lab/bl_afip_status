@@ -3,7 +3,7 @@
     "summary": "Estado de ARCA, aviso antes de cobrar y facturas en espera en el Punto de venta",
     "description": "Complemento del Estado de servicio ARCA para el Punto de venta. Se instala solo cuando "
     "el Punto de venta está instalado; si el Punto de venta se instala después, se habilita automáticamente.",
-    "version": "18.0.1.0.0",
+    "version": "18.0.1.1.0",
     "author": "Ernesto Bernis - BlackLabs",
     "website": "https://github.com/Blacks-Lab",
     "license": "LGPL-3",

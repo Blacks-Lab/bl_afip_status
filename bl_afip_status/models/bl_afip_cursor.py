@@ -24,9 +24,11 @@ class BlAfipAbort(BaseException):
     convierte en el aviso para el usuario.
     """
 
-    def __init__(self, message, failure=None, retry=False):
+    def __init__(self, message, failure=None, retry=False, response_time=None):
         super().__init__(message)
         self.message = message
+        # Segundos que tardó ARCA en el pedido que terminó así; va a la bitácora de consultas.
+        self.response_time = response_time
         # Falla técnica para registrar como incidente (corte, rechazo, datos distintos); None si no hay que
         # registrar nada (por ejemplo, otro proceso está facturando la misma venta).
         self.failure = failure
@@ -36,10 +38,17 @@ class BlAfipAbort(BaseException):
 
 
 @contextmanager
-def bl_separate_env(env):
-    """Entorno de superusuario sobre una conexión propia: confirma al salir bien y vuelve atrás si falla."""
+def bl_separate_env(env, lock_timeout=SEPARATE_LOCK_TIMEOUT, read_committed=False):
+    """Entorno de superusuario sobre una conexión propia: confirma al salir bien y vuelve atrás si falla.
+
+    Con `read_committed`, la operación ve lo que otras confirmaron después de empezar. Lo usa el armado de cortes:
+    en lectura repetible la foto se toma en la primera consulta, antes de tener su bloqueo, y podría ordenar con
+    datos viejos. Tiene que ser lo primero que se ejecuta en la operación.
+    """
     with env.registry.cursor() as cr:
-        cr.execute("SET LOCAL lock_timeout = %s", (SEPARATE_LOCK_TIMEOUT,))
+        if read_committed:
+            cr.execute("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+        cr.execute("SET LOCAL lock_timeout = %s", (lock_timeout,))
         yield api.Environment(cr, SUPERUSER_ID, {})
 
 

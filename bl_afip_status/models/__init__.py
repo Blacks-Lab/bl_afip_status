@@ -2,6 +2,11 @@ from . import blacklabs_config
 from . import afip_error
 from . import bl_afip_incident
 from . import bl_afip_cae_custody
+from . import bl_afip_cut_log
+from . import bl_afip_arca_event
+from . import bl_afip_cut
+from . import bl_afip_slow_threshold
+from . import bl_afip_queue_action
 from . import bl_afip_status
 from . import afipws_connection
 from . import res_company

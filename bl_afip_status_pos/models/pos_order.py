@@ -27,6 +27,7 @@ QUEUE_FIELDS = (
     "bl_invoice_attempts",
     "bl_invoice_last_result",
     "bl_invoice_queued_at",
+    "bl_invoice_entered_at",
     "bl_invoice_waits_for_id",
 )
 # Fallas del servicio o de su configuración (certificado, conexión segura, permisos): no son de la factura, así que
@@ -60,6 +61,8 @@ class PosOrder(models.Model):
     bl_invoice_attempts = fields.Integer(string="Intentos", copy=False, readonly=True)
     bl_invoice_last_result = fields.Char(string="Último resultado", copy=False, readonly=True)
     bl_invoice_queued_at = fields.Datetime(string="Cobrada", copy=False, readonly=True)
+    # Hora en que la venta entró a la cola: una caja sin conexión la manda más tarde que el cobro.
+    bl_invoice_entered_at = fields.Datetime(string="Entró a la cola", copy=False, readonly=True)
     bl_invoice_waits_for_id = fields.Many2one(
         "pos.order",
         string="Espera a la factura de",
@@ -155,6 +158,7 @@ class PosOrder(models.Model):
             "bl_invoice_pending": True,
             "bl_invoice_queue_state": "waiting",
             "bl_invoice_queued_at": self.date_order or fields.Datetime.now(),
+            "bl_invoice_entered_at": fields.Datetime.now(),
             "bl_invoice_last_result": _("todavía no se probó"),
         }
         if reason == "original":
@@ -163,6 +167,51 @@ class PosOrder(models.Model):
             vals["bl_invoice_last_result"] = _("Espera a la factura de %s", original.name)
         self.write(vals)
         _logger.info("bl_afip_status_pos: %s queda con la factura en espera (%s)", self.name, reason)
+        detail = {
+            "later": _("Se cobró con la factura en espera"),
+            "down": _("ARCA caído: se cobró y la factura queda en espera"),
+        }.get(reason, vals["bl_invoice_last_result"])
+        self._bl_queue_log("entro", detail)
+
+    def _bl_queue_log(self, action, detail=None, count=1):
+        """Anota lo que hizo la cola con esta venta (para el registro de cortes de ARCA).
+
+        Se guarda por conexión aparte y recién cuando se confirma la operación de la venta: si se vuelve atrás no queda
+        nada, y anotar nunca demora ni corta a la venta ni a la tarea de la cola."""
+        try:
+            self.ensure_one()
+            vals = {
+                "company_id": self.company_id.id,
+                "at": fields.Datetime.now(),
+                "action": action,
+                "pos_order_id_int": self.id,
+                "order_ref": self.name,
+                "amount": self.amount_total,
+                "count": count,
+                "detail": detail or False,
+            }
+            actions = self.env["bl.afip.queue.action"].sudo()
+            self.env.cr.postcommit.add(lambda: actions._bl_record(vals))
+        except Exception:
+            _logger.warning("bl_afip_status_pos: no se pudo anotar lo que hizo la cola", exc_info=True)
+
+    def _bl_queue_freno(self, reason):
+        """La venta probó y ARCA no respondió: la cola frena las demás ventas de ese servicio hasta la vuelta siguiente."""
+        try:
+            waiting = self._bl_queue_waiting_count()
+        except Exception:
+            waiting = 0
+        self._bl_queue_log("freno", _("%(motivo)s: la cola frena hasta la vuelta siguiente · %(n)d en espera",
+                                      motivo=reason, n=waiting), count=waiting)
+
+    def _bl_queue_waiting_count(self):
+        """Ventas de la empresa que esperan su factura en la cola."""
+        self.ensure_one()
+        return self.search_count([
+            ("company_id", "=", self.company_id.id),
+            ("bl_invoice_pending", "=", True),
+            ("bl_invoice_queue_state", "in", ("waiting", "processing")),
+        ])
 
     def _bl_service_row(self, journal):
         """Fila de estado guardada del servicio del diario. No consulta a ARCA."""
@@ -171,18 +220,22 @@ class PosOrder(models.Model):
         return status.search(status._status_domain(journal.company_id.id, journal.afip_ws, env_type), limit=1)
 
     def _bl_service_state(self, journal):
-        return self._bl_service_row(journal).state or False
+        # Con una simulación del modo de prueba se ve caído sin tocar la fila.
+        row = self._bl_service_row(journal)
+        return row._bl_effective_state() if row else False
 
     # ------------------------------------------------------------------ salidas
     def _bl_queue_done(self):
         for order in self:
             move = order.account_move
             cae = move.afip_auth_code if "afip_auth_code" in move._fields else False
+            result = _("Salió con CAE %s", cae) if cae else _("Salió")
             order.write({
                 "bl_invoice_pending": False,
                 "bl_invoice_queue_state": "done",
-                "bl_invoice_last_result": _("Salió con CAE %s", cae) if cae else _("Salió"),
+                "bl_invoice_last_result": result,
             })
+            order._bl_queue_log("facturo", result)
 
     def _bl_queue_exit(self):
         """Si la venta ya no tiene que pedir su factura: (estado, motivo). Si tiene que pedirla: None."""
@@ -218,6 +271,7 @@ class PosOrder(models.Model):
             "bl_invoice_queue_state": state,
             "bl_invoice_last_result": message,
         })
+        self._bl_queue_log("error" if state == "error" else "salio", message)
 
     # ------------------------------------------------------------------ tarea de la cola
     @api.model
@@ -370,6 +424,7 @@ class PosOrder(models.Model):
                 })
                 order.write(vals)
                 _logger.warning("bl_afip_status_pos: %s salió con CAE y falló después: %s", order.name, message)
+                order._bl_queue_log("error", vals["bl_invoice_last_result"])
                 return "error", key, config_id
             if order.account_move.afip_auth_code:
                 # adhoc guarda el CAE antes de confirmar (l10n_ar_afipws_fe, account_move.py:328) y la confirmación
@@ -382,6 +437,7 @@ class PosOrder(models.Model):
                 order.write(vals)
                 _logger.warning("bl_afip_status_pos: %s tiene CAE %s y la factura quedó en borrador: %s",
                                 order.name, order.account_move.afip_auth_code, message)
+                order._bl_queue_log("error", vals["bl_invoice_last_result"])
                 return "error", key, config_id
             if isinstance(error, (BlAfipRetry, *CONCURRENCY_ERRORS)):
                 # Pasajera: otro proceso con la misma venta o el mismo número, o un choque al guardar. No se pidió
@@ -395,23 +451,31 @@ class PosOrder(models.Model):
                 order.write(vals)
                 # Si la falla dejó caído el servicio (ARCA no respondió), frena a las demás como cualquier caída.
                 row = order._bl_service_row(journal) if journal.afip_ws else self.env["bl.afip.status"]
-                return ("down" if row.state == "down" else "retry"), key, config_id
+                down = bool(row) and row._bl_effective_state() == "down"
+                if down:
+                    order._bl_queue_freno(_("ARCA no responde"))
+                else:
+                    order._bl_queue_log("reintento", vals["bl_invoice_last_result"])
+                return ("down" if down else "retry"), key, config_id
             # La falla ya quedó registrada en la fila de estado por su conexión aparte: se lee confirmada.
             row = order._bl_service_row(journal) if journal.afip_ws else self.env["bl.afip.status"]
-            if row.state == "down":
+            if row and row._bl_effective_state() == "down":
                 vals.update({
                     "bl_invoice_queue_state": "waiting",
                     "bl_invoice_last_result": _("ARCA no responde: vuelve a probar sola"),
                 })
                 order.write(vals)
+                order._bl_queue_freno(_("ARCA no responde"))
                 return "down", key, config_id
             if row.state == "error" and row.last_error_type in SERVICE_PROBLEM_TYPES:
                 vals.update({
                     "bl_invoice_queue_state": "waiting",
-                    "bl_invoice_last_result": _("Problema de conexión o configuración con ARCA: vuelve a probar sola. %s",
-                                                message)[:250],
+                    # Mismo nombre que la pastilla: «Falla de configuración» o «ARCA responde con error».
+                    "bl_invoice_last_result": _("%(estado)s: vuelve a probar sola. %(motivo)s",
+                                                estado=row._bl_state_label(), motivo=message)[:250],
                 })
                 order.write(vals)
+                order._bl_queue_freno(vals["bl_invoice_last_result"])
                 return "down", key, config_id
             if not self.env.context.get("bl_invoice_date_today") and order._bl_queue_date_behind(message):
                 # ARCA no autorizó nada (rechazo): se pide de nuevo, ya, con la fecha del día. Una sola vez.
@@ -422,6 +486,7 @@ class PosOrder(models.Model):
             # Rechazo de ARCA con motivo u otro error de la factura: no se reintenta solo.
             vals.update({"bl_invoice_queue_state": "error", "bl_invoice_last_result": message})
             order.write(vals)
+            order._bl_queue_log("error", message)
             _logger.info("bl_afip_status_pos: %s con error en la cola: %s", order.name, message)
             return "error", key, config_id
         order._bl_queue_done()

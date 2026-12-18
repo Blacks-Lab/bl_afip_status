@@ -1,5 +1,6 @@
 import logging
 import re
+import time
 
 from odoo import _, models
 
@@ -24,11 +25,15 @@ class AccountJournal(models.Model):
 
         status_model = self.env["bl.afip.status"]
         requesting = bool(self.env.context.get("bl_afip_requesting"))
+        # Origen para la bitácora: el que pide el CAE lo deja en el contexto (caja o factura); si no, es el asistente.
+        source = (self.env.context.get("bl_afip_source") or "factura") if requesting else "asistente"
+        started = time.monotonic()
         try:
             if status_model._bl_test_block_active() and status_model._get_param("test_block_mode", "soft") == "soft":
                 raise RuntimeError("HTTP 503 simulado por el modo de prueba de BlackLabs")
             result = super().get_pyafipws_last_invoice(document_type)
         except Exception as error:
+            elapsed = round(time.monotonic() - started, 3)
             info = status_model._register_failure(
                 self.company_id,
                 self.afip_ws,
@@ -37,6 +42,8 @@ class AccountJournal(models.Model):
                 journal=self,
                 document_type=document_type,
                 degraded=not requesting,
+                response_time=elapsed,
+                source=source,
             )
             if requesting:
                 raise BlAfipRegistered(
@@ -54,7 +61,13 @@ class AccountJournal(models.Model):
             )
             return self._bl_afip_local_last_invoice(document_type)
 
-        status_model._register_success(self.company_id, self.afip_ws, operation="CompUltimoAutorizado")
+        status_model._register_success(
+            self.company_id,
+            self.afip_ws,
+            operation="CompUltimoAutorizado",
+            response_time=round(time.monotonic() - started, 3),
+            source=source,
+        )
         return result
 
     def _bl_afip_local_last_invoice(self, document_type):

@@ -1,12 +1,18 @@
 import json
 import logging
+import time
 from datetime import timedelta
 
 from odoo import _, fields, models
 
+from odoo.addons.bl_afip_status.models.afip_error import classify_afip_error
+from odoo.addons.bl_afip_status.models.bl_afip_cursor import bl_separate_env
+
 _logger = logging.getLogger(__name__)
 
 POS_LIST_TTL = timedelta(days=1)
+# La lista es un recuerdo de un día: si la fila de estado está tomada no se la espera más que esto, y no se guarda.
+POS_LIST_LOCK_TIMEOUT = "1s"
 
 
 class PosSession(models.Model):
@@ -112,7 +118,9 @@ class PosSession(models.Model):
             return ""
         if status_model._bl_test_block_active():
             return ""
-        row = status_model._get_status(journal.company_id, "wsfe")
+        # Solo se lee: la apertura no escribe la fila de estado. Si todavía no existe, la crea otro camino.
+        env_type = self.env["res.company"]._get_environment_type()
+        row = status_model.search(status_model._status_domain(journal.company_id.id, "wsfe", env_type), limit=1)
         entries = self._bl_pos_numbers(row, journal)
         if not entries:
             return ""
@@ -137,17 +145,22 @@ class PosSession(models.Model):
 
     def _bl_pos_numbers(self, row, journal):
         """{número: {emission, blocked, removed}} según ARCA, guardado un día en la fila de estado."""
-        fresh = row.bl_pos_numbers_at and row.bl_pos_numbers_at > fields.Datetime.now() - POS_LIST_TTL
-        if not fresh:
+        fresh = row and row.bl_pos_numbers_at and row.bl_pos_numbers_at > fields.Datetime.now() - POS_LIST_TTL
+        if fresh:
+            raw = row.bl_pos_numbers
+        else:
+            started = time.monotonic()
             try:
                 ws = journal.company_id.get_connection("wsfe").connect()
                 lines = journal.wsfe_pyafipws_point_of_sales(ws)
             except Exception as error:  # noqa: BLE001 - es solo un aviso: sin respuesta, la caja sigue sin él
                 _logger.warning("bl_afip_status_pos: ARCA no informó los puntos de venta de %s: %s", journal.company_id.name, error)
+                self._bl_note_pos_numbers_failure(journal.company_id, error, time.monotonic() - started)
                 return {}
-            row.write({"bl_pos_numbers": json.dumps(lines if isinstance(lines, list) else []), "bl_pos_numbers_at": fields.Datetime.now()})
+            raw = json.dumps(lines if isinstance(lines, list) else [])
+            self._bl_save_pos_numbers(journal.company_id, raw)
         try:
-            lines = json.loads(row.bl_pos_numbers or "[]")
+            lines = json.loads(raw or "[]")
         except ValueError:
             lines = []
         entries = {}
@@ -166,3 +179,47 @@ class PosSession(models.Model):
                 "removed": bool(removed) and removed not in ("NULL", "NONE"),
             }
         return entries
+
+    def _bl_save_pos_numbers(self, company, raw):
+        """Guarda la lista de ARCA en la fila de estado por una conexión aparte. Nunca lanza.
+
+        La apertura de la caja no escribe la fila: si está tomada, o si la creó otra operación que todavía no
+        confirmó, no se la espera y la lista no se guarda (es un recuerdo de un día; la próxima apertura la vuelve
+        a pedir). Misma precaución que el registro aislado de fallas (bl_afip_status.py, _bl_isolated_row_free).
+        """
+        caller = self.env["bl.afip.status"].sudo()
+        try:
+            with bl_separate_env(self.env, lock_timeout=POS_LIST_LOCK_TIMEOUT) as env:
+                status = env["bl.afip.status"]
+                env_type = env["res.company"]._get_environment_type()
+                if not status._bl_isolated_row_free(caller, company.id, "wsfe", env_type):
+                    return False
+                row = status.search(status._status_domain(company.id, "wsfe", env_type), limit=1)
+                if not row:
+                    return False
+                row.write({"bl_pos_numbers": raw, "bl_pos_numbers_at": fields.Datetime.now()})
+            return True
+        except Exception:  # noqa: BLE001 - es un recuerdo: sin guardarlo, la caja sigue igual
+            _logger.warning(
+                "bl_afip_status_pos: no se pudo guardar la lista de puntos de venta de %s", company.name, exc_info=True
+            )
+            return False
+
+    def _bl_note_pos_numbers_failure(self, company, error, response_time):
+        """Deja en el registro de consultas la de puntos de venta que falló al abrir la caja. Nunca lanza."""
+        try:
+            info = classify_afip_error(error)
+            self.env["bl.afip.arca.event"]._bl_note({
+                "company_id": company.id,
+                "afip_ws": "wsfe",
+                "env_type": self.env["res.company"]._get_environment_type(),
+                "operation": "pos_numbers",
+                "source": "caja",
+                "result": "fallo",
+                "error_type": info.get("error_type"),
+                "error_summary": info.get("summary"),
+                "http_status": info.get("http_status"),
+                "response_time": response_time,
+            })
+        except Exception:  # noqa: BLE001 - el registro nunca corta la apertura
+            _logger.warning("bl_afip_status_pos: no se pudo registrar la falla de puntos de venta", exc_info=True)

@@ -12,6 +12,11 @@ UNKNOWN = "unknown"
 
 SERVICE_DOWN_TYPES = (SERVICE_UNAVAILABLE, SOAP_PARSE, TIMEOUT, NETWORK)
 
+# Tipos que abren un corte en el registro de cortes: ARCA no responde o responde mal.
+CUT_TYPES = (SERVICE_UNAVAILABLE, SOAP_PARSE, TIMEOUT, NETWORK, SOAP_FAULT, TLS, UNKNOWN)
+# Tipos que abren un corte marcado «falla de configuración»: el certificado, la autorización o los datos de la empresa.
+CONFIG_CUT_TYPES = (AUTH, CONFIG)
+
 MESSAGES = {
     SERVICE_UNAVAILABLE: "ARCA no está disponible en este momento: el servicio respondió una página de error en lugar de una respuesta válida. Reintentá en unos minutos.",
     SOAP_PARSE: "ARCA devolvió una respuesta que no se pudo interpretar. Suele indicar una caída o un mantenimiento del servicio. Reintentá en unos minutos.",

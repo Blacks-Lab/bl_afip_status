@@ -1,4 +1,5 @@
 from . import models
+from .models.bl_afip_cut_log import bl_install_cut_log_handler
 from . import wizards
 from .hooks import pre_init_hook
 
@@ -9,6 +10,10 @@ _BL_DE_FABRICA = {
     "probe_ttl_seconds": "300",
     "http_timeout": "8",
 }
+
+
+# Las líneas del log de ARCA van también al archivo aparte de cortes.
+bl_install_cut_log_handler()
 
 
 def post_init_hook(env):

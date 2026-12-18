@@ -136,6 +136,12 @@ export class BlAfipStatusSystray extends Component {
         return CHIP_CLASS_BY_LEVEL[level] || CHIP_CLASS_BY_LEVEL.loading;
     }
 
+    /** Segundos con un decimal y coma: 1 → «1,0 s». */
+    fmtSeconds(value) {
+        const seconds = Number(value) || 5;
+        return `${seconds.toFixed(1).replace(".", ",")} s`;
+    }
+
     /** Fecha del servidor (UTC) en la hora local, «dd/MM HH:mm». */
     fmtWhen(value) {
         const dt = this._toLocal(value);

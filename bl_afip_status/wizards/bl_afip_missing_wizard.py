@@ -1,10 +1,13 @@
 # Copyright 2026 Ernesto Bernis - BlackLabs
 import logging
+import time
 from datetime import datetime, timedelta
 
 from odoo import Command, _, api, fields, models
 from odoo.exceptions import UserError
 from odoo.tools.misc import formatLang
+
+from ..models.afip_error import classify_afip_error
 
 _logger = logging.getLogger(__name__)
 
@@ -81,9 +84,11 @@ class BlAfipMissingWizard(models.TransientModel):
             raise self._bl_too_many(total)
         ws = None
         if total:
+            started = time.monotonic()
             try:
                 ws = self.company_id.get_connection("wsfe").connect()
             except Exception as error:
+                self._bl_note_failure(error, response_time=time.monotonic() - started)
                 raise UserError(
                     _("No se pudo conectar con ARCA: no se puede armar la lista.\n\n%(detail)s", detail=_first_line(error))
                 ) from error
@@ -95,6 +100,9 @@ class BlAfipMissingWizard(models.TransientModel):
                 found = Move._bl_consult_arca(ws, "wsfe", doc_type.code, pos_number, number)
                 consults += 1
                 if found is None:
+                    self._bl_note_failure(
+                        summary=_("ARCA no contestó la consulta del comprobante %s", _doc_name(doc_type, pos_number, number))
+                    )
                     raise UserError(
                         _(
                             "ARCA no contestó la consulta del comprobante %(number)s: la lista no estaría completa. "
@@ -187,6 +195,26 @@ class BlAfipMissingWizard(models.TransientModel):
         if count > MAX_QUERIES:
             raise self._bl_too_many(count)
         return [n for n in range(low, high + 1) if n not in numbers]
+
+    def _bl_note_failure(self, error=None, summary=None, response_time=None):
+        """Deja en el registro de consultas la del asistente que falló, por su conexión aparte: queda aunque
+        la búsqueda vuelva atrás con el aviso. Nunca lanza, y el mensaje al usuario sigue igual."""
+        try:
+            info = classify_afip_error(error) if error is not None else {}
+            self.env["bl.afip.arca.event"]._bl_note({
+                "company_id": self.company_id.id,
+                "afip_ws": "wsfe",
+                "env_type": self.env["res.company"]._get_environment_type(),
+                "operation": "missing",
+                "source": "asistente",
+                "result": "fallo",
+                "error_type": info.get("error_type") or False,
+                "error_summary": summary or info.get("summary"),
+                "http_status": info.get("http_status") or False,
+                "response_time": response_time,
+            })
+        except Exception:  # noqa: BLE001 - el registro nunca cambia lo que ve el usuario
+            _logger.warning("bl_afip_status: no se pudo registrar la falla del asistente de faltantes", exc_info=True)
 
     def _bl_too_many(self, count):
         return UserError(

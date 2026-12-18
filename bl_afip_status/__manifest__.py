@@ -2,7 +2,7 @@
     "name": "BlackLabs - Estado de servicio ARCA",
     "summary": "Monitoreo de ARCA con degradación controlada para la facturación electrónica",
     "description": "Indicador de estado de servicio de ARCA para la facturación electrónica. Requiere l10n_ar_afipws_fe (adhoc) y se instala con stop/upgrade/start para asegurar que los assets y la carga de Python queden consistentes.",
-    "version": "18.0.1.2.0",
+    "version": "18.0.1.4.0",
     "author": "Ernesto Bernis - BlackLabs",
     "website": "https://github.com/Blacks-Lab",
     "license": "LGPL-3",
@@ -18,6 +18,7 @@
         "views/bl_afip_status_views.xml",
         "views/bl_afip_cae_custody_views.xml",
         "views/res_config_settings_views.xml",
+        "views/bl_afip_cut_views.xml",
     ],
     "assets": {
         "web.assets_backend": [
@@ -26,6 +27,10 @@
             "bl_afip_status/static/src/systray/bl_afip_systray.xml",
             "bl_afip_status/static/src/scss/settings_card.scss",
             "bl_afip_status/static/src/scss/missing_wizard.scss",
+            "bl_afip_status/static/src/scss/cut_form.scss",
+            "bl_afip_status/static/src/cut_list/cut_list.scss",
+            "bl_afip_status/static/src/cut_list/cut_list.js",
+            "bl_afip_status/static/src/cut_list/cut_list.xml",
         ],
     },
     "pre_init_hook": "pre_init_hook",

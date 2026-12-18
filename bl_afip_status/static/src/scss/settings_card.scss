@@ -4,7 +4,10 @@
    La cabecera es la de la tarjeta de Ajustes de los módulos BlackLabs; las opciones, con medidas para que las 14
    entren en 1366x768. */
 .o_form_view .o_bl_afip_status_settings {
-    --cfg-azul: #2f4a6d;
+    /* Color de la configuración de módulos: el azul pizarra de QZ Tray, #4a5f8f, con degradado hacia su versión
+       clara (72 % del azul y 28 % de blanco), igual que bl_modules_section.scss. Decidido el 17/12. */
+    --cfg-azul: #4a5f8f;
+    --cfg-azul-claro: #7d8cae;
     --cfg-linea: #dde5ee;
     --cfg-tx2: #5a6b80;
 
@@ -44,7 +47,7 @@
     .cfg-op { display: flex; align-items: flex-start; gap: 9px; padding: 5px 0; }
     .cfg-op-num {
         flex: none; display: flex; align-items: center; justify-content: center;
-        width: 26px; height: 26px; border-radius: 50%; background: linear-gradient(135deg, #1d2a3a, var(--cfg-azul));
+        width: 26px; height: 26px; border-radius: 50%; background: linear-gradient(135deg, var(--cfg-azul), var(--cfg-azul-claro));
         color: #fff; font-size: 14.5px; font-weight: 800;
     }
     .cfg-op-cuerpo { flex: 1; min-width: 0; }
@@ -88,7 +91,7 @@
     }
     .cfg-btn {
         display: inline-flex; align-items: center; height: 30px; padding: 0 13px; margin-top: 4px; border: 0;
-        border-radius: 9px; background: linear-gradient(135deg, #1d2a3a, var(--cfg-azul)); color: #fff;
+        border-radius: 9px; background: linear-gradient(135deg, var(--cfg-azul), var(--cfg-azul-claro)); color: #fff;
         font-weight: 700; font-size: 12.3px;
     }
 

@@ -51,6 +51,10 @@
                                 <div>Próxima comprobación: <t t-esc="nextCheck(service)"/></div>
                                 <div t-if="service.level != 'ok' and service.message"
                                      class="bl-afip-panel-error" t-esc="service.message"/>
+                                <t t-if="service.slow">
+                                    <div>Lento desde: <t t-esc="fmtSeconds(service.slow_threshold)"/></div>
+                                    <div class="bl-afip-panel-slow">Se puede facturar, pero ARCA está tardando más de <t t-esc="fmtSeconds(service.slow_threshold)"/>: cada factura puede demorar.</div>
+                                </t>
                             </div>
                         </div>
                     </t>

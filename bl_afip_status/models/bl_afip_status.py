@@ -17,6 +17,7 @@ from odoo.exceptions import UserError
 from .afip_error import (
     AUTH,
     CONFIG,
+    CONFIG_CUT_TYPES,
     NETWORK,
     SERVICE_DOWN_TYPES,
     SERVICE_UNAVAILABLE,
@@ -27,6 +28,7 @@ from .afip_error import (
     UNKNOWN,
     classify_afip_error,
 )
+from .bl_afip_arca_event import DEFAULT_SOURCE, OPERATION_MAP
 from .bl_afip_cursor import bl_separate_env, bl_try_advisory_lock
 
 _logger = logging.getLogger(__name__)
@@ -36,6 +38,8 @@ _logger = logging.getLogger(__name__)
 LEVEL_SEVERITY = {"ok": 0, "loading": 1, "warning": 2, "error": 3, "down": 4}
 TEST_BLOCK_PARAM = "bl_afip_status.test_block_until"
 TEST_BLOCK_MODE_PARAM = "bl_afip_status.test_block_applied_mode"
+# Desde cuándo corre la simulación: la caja muestra «caído desde» con esta hora (la fila no se toca).
+TEST_BLOCK_SINCE_PARAM = "bl_afip_status.test_block_since"
 BL_AFIP_FIREWALL_SCRIPT = "/usr/local/bin/bl_afip_firewall_block.sh"
 # Tope de espera de un bloqueo en el cursor aparte que registra el estado. Si algo lo traba, ese
 # registro se pierde (queda en el log) pero el pedido sigue: nunca un proceso colgado 20 minutos.
@@ -69,7 +73,7 @@ class BlAfipStatus(models.Model):
         default="production",
     )
     state = fields.Selection(
-        [("ok", "Operativo"), ("down", "Caído"), ("error", "Error de configuración"), ("unknown", "Sin verificar")],
+        [("ok", "Operativo"), ("down", "Caído"), ("error", "Con error"), ("unknown", "Sin verificar")],
         string="Estado",
         required=True,
         default="unknown",
@@ -102,8 +106,11 @@ class BlAfipStatus(models.Model):
     db_server_status = fields.Char(string="Servidor de base de datos", readonly=True)
     auth_server_status = fields.Char(string="Servidor de autenticación", readonly=True)
     response_time = fields.Float(string="Tiempo de respuesta (s)", digits=(10, 3), readonly=True)
-    incident_ids = fields.One2many("bl.afip.incident", "status_id", string="Incidentes")
-    incident_count = fields.Integer(string="Incidentes", compute="_compute_incident_count")
+    # Los incidentes los ve solo el administrador: la ficha del servicio la ven todos los usuarios internos.
+    incident_ids = fields.One2many("bl.afip.incident", "status_id", string="Incidentes", groups="base.group_system")
+    incident_count = fields.Integer(
+        string="Incidentes", compute="_compute_incident_count", groups="base.group_system"
+    )
 
     _sql_constraints = [
         (
@@ -159,7 +166,7 @@ class BlAfipStatus(models.Model):
     def _bl_probe_interval(self):
         """Cada cuánto se vuelve a consultar este servicio: más seguido mientras está caído."""
         self.ensure_one()
-        if self.state == "down":
+        if self._bl_effective_state() == "down":
             return max(self._get_param("probe_interval_down_seconds", 60), 10)
         return self._probe_ttl()
 
@@ -172,9 +179,13 @@ class BlAfipStatus(models.Model):
             company_ids = companies.ids if isinstance(companies, models.BaseModel) else list(companies)
             domain = [("company_id", "in", company_ids)]
         statuses = self.sudo().search(domain)
+        due = self.browse()
+        if self._bl_test_block_active():
+            # Con una simulación en curso no se consulta: toda consulta daría la falla simulada, sin red, y no hay nada
+            # que aprender. La caja ve la simulación por `_bl_effective_state`.
+            return due, statuses
         now = fields.Datetime.now()
         reuse = max(self._get_param("verify_reuse_seconds", 30), 0)
-        due = self.browse()
         for status in statuses:
             limit = reuse if force else status._bl_probe_interval()
             if not status.last_check or (now - status.last_check) >= timedelta(seconds=limit):
@@ -189,18 +200,28 @@ class BlAfipStatus(models.Model):
         la fila de estado. Si otro proceso tiene el bloqueo consultivo, ya está consultando: se usa lo guardado.
         Devuelve True si consultó a ARCA.
         """
+        events = []
+        probed = False
         try:
             with bl_separate_env(self.env) as env:
                 if not bl_try_advisory_lock(env.cr, SHARED_PROBE_LOCK):
                     return False
-                return env["bl.afip.status"]._bl_probe_locked(force=force, companies=companies)
+                probed = env["bl.afip.status"]._bl_probe_locked(force=force, companies=companies, events=events)
         except Exception:
             _logger.exception("bl_afip_status: falló la consulta compartida a ARCA")
-            return False
+            probed = False
+        # La bitácora va después de que la fila de estado quedó confirmada, y también si esa escritura falló: la
+        # consulta a ARCA se hizo igual.
+        if events:
+            self.env["bl.afip.arca.event"]._bl_note(events)
+        return probed
 
     @api.model
-    def _bl_probe_locked(self, force=False, companies=None):
-        """Parte de `_bl_shared_probe` que corre con el bloqueo tomado, en la conexión aparte."""
+    def _bl_probe_locked(self, force=False, companies=None, events=None):
+        """Parte de `_bl_shared_probe` que corre con el bloqueo tomado, en la conexión aparte.
+
+        En `events` deja una consulta por fila, con el mismo resultado que decide su estado.
+        """
         self._ensure_statuses(companies=companies)
         due, _statuses = self._bl_due_statuses(force=force, companies=companies)
         if not due:
@@ -225,12 +246,67 @@ class BlAfipStatus(models.Model):
             endpoint = status.endpoint or status._bl_resolve_endpoint(status.afip_ws, status.env_type)
             operation = "FEDummy" if status.id in dummies else "HTTPProbe"
             result = dummies.get(status.id) or results[endpoint]
+            if events is not None:
+                events.append(status._bl_probe_event(operation, result))
             if result.get("ok"):
                 status._apply_success(operation=operation, server_status=result.get("server_status"),
                                       response_time=results[endpoint].get("response_time"))
             else:
                 status._apply_failure(result, operation=operation, response_time=results[endpoint].get("response_time"))
         return True
+
+    def _bl_probe_event(self, operation, result, source="sonda"):
+        """Consulta de control de una fila, para la bitácora: el tiempo es el de la consulta que decidió."""
+        self.ensure_one()
+        ok = bool(result.get("ok"))
+        return {
+            "company_id": self.company_id.id,
+            "afip_ws": self.afip_ws,
+            "env_type": self.env_type,
+            "operation": OPERATION_MAP[operation],
+            "source": source,
+            "result": "ok" if ok else "fallo",
+            "error_type": False if ok else result.get("error_type"),
+            "error_summary": False if ok else result.get("summary"),
+            "http_status": result.get("http_status"),
+            "response_time": result.get("response_time"),
+            "test_mode": bool(result.get("test_mode")),
+        }
+
+    @api.model
+    def _bl_note_consult(self, company_id, afip_ws, operation, result, source=None, info=None, response_time=None,
+                         http_status=None, move=None, move_ref=False):
+        """Deja en la bitácora una consulta que pasa por `_register_failure` o `_register_success`. Nunca lanza."""
+        event_operation = OPERATION_MAP.get(operation)
+        if not event_operation or not afip_ws:
+            return
+        try:
+            info = info or {}
+            if not source:
+                source = DEFAULT_SOURCE.get(operation)
+            if not source and move:
+                source = move._bl_event_source()
+            pos_order_id = False
+            if move and "pos_order_ids" in move._fields:
+                pos_order_id = move.pos_order_ids[:1].id
+            self.env["bl.afip.arca.event"]._bl_note({
+                "company_id": company_id,
+                "afip_ws": afip_ws,
+                "env_type": self.env["res.company"]._get_environment_type(),
+                "operation": event_operation,
+                "source": source or "factura",
+                "result": result,
+                "error_type": info.get("error_type") if result == "fallo" else False,
+                "error_summary": info.get("summary") if result != "ok" else False,
+                "http_status": http_status if http_status not in (None, False) else info.get("http_status"),
+                "response_time": response_time,
+                "move_id_int": move.id if move else False,
+                "move_ref": move_ref,
+                "pos_order_id_int": pos_order_id,
+                "test_mode": bool(info.get("test_mode")),
+            })
+        except Exception:
+            _logger.warning("bl_afip_status: no se pudo guardar la consulta a ARCA en la bitácora", exc_info=True)
 
     @api.model
     def _bl_test_block_active(self):
@@ -404,6 +480,14 @@ class BlAfipStatus(models.Model):
             session.close()
 
     def _do_dummy_probe(self):
+        """FEDummy con su propio tiempo de respuesta (antes se anotaba el de la consulta HTTP)."""
+        self.ensure_one()
+        started = time.monotonic()
+        result = self._bl_do_dummy_probe()
+        result.setdefault("response_time", round(time.monotonic() - started, 3))
+        return result
+
+    def _bl_do_dummy_probe(self):
         self.ensure_one()
         if self._bl_test_block_active():
             result = self._bl_test_error()
@@ -500,30 +584,34 @@ class BlAfipStatus(models.Model):
         if new_state == "error":
             values["down_since"] = False
 
-        self.write(values)
+        incident_values = {
+            "status_id": self.id,
+            "company_id": self.company_id.id,
+            "afip_ws": self.afip_ws,
+            "env_type": self.env_type,
+            "operation": operation or "",
+            "endpoint": self.endpoint,
+            "http_status": http_status,
+            "error_type": info.get("error_type", UNKNOWN),
+            "user_message": info.get("message") or "",
+            "error_summary": info.get("summary") or "",
+            "response_excerpt": response_excerpt,
+            "journal_id": journal_id or False,
+            "move_id": move_id or False,
+            "move_ref": move_ref or False,
+            "document_type_id": document_type_id or False,
+            "degraded": degraded,
+            "test_mode": bool(info.get("test_mode")),
+            "resolved": False,
+        }
+        if info.get("test_mode"):
+            # Simulación del modo de prueba: la fila guarda solo lo real y no se toca. La caja ve la simulación
+            # por `_bl_effective_state`; el incidente queda, marcado como prueba, como antes.
+            self.env["bl.afip.incident"].create(incident_values)
+            return
 
-        self.env["bl.afip.incident"].create(
-            {
-                "status_id": self.id,
-                "company_id": self.company_id.id,
-                "afip_ws": self.afip_ws,
-                "env_type": self.env_type,
-                "operation": operation or "",
-                "endpoint": self.endpoint,
-                "http_status": http_status,
-                "error_type": info.get("error_type", UNKNOWN),
-                "user_message": info.get("message") or "",
-                "error_summary": info.get("summary") or "",
-                "response_excerpt": response_excerpt,
-                "journal_id": journal_id or False,
-                "move_id": move_id or False,
-                "move_ref": move_ref or False,
-                "document_type_id": document_type_id or False,
-                "degraded": degraded,
-                "test_mode": bool(info.get("test_mode")),
-                "resolved": False,
-            }
-        )
+        self.write(values)
+        self.env["bl.afip.incident"].create(incident_values)
 
         if new_state == "down":
             self._set_cron_active(True)
@@ -696,6 +784,8 @@ class BlAfipStatus(models.Model):
         degraded=False,
         response_time=None,
         isolated=True,
+        source=None,
+        record_event=True,
     ):
         info = classify_afip_error(error, response_excerpt=response_excerpt, http_status=http_status)
         if self._bl_test_block_active():
@@ -722,6 +812,15 @@ class BlAfipStatus(models.Model):
             "degraded": degraded,
             "response_time": response_time,
         }
+        # La consulta va a la bitácora antes de tocar la fila de estado: si la fila está tomada, el incidente puede
+        # faltar (como en la versión anterior), pero la consulta y el corte quedan.
+        if record_event:
+            # Una diferencia que detecta la custodia del módulo (`bl_local`) no es una falla de ARCA: queda como rechazo,
+            # sin tiempo de respuesta, y no abre corte. MEDIDO el 17/12 en el banco: abría un «Corte de ARCA».
+            local = bool(getattr(error, "bl_local", False))
+            self._bl_note_consult(company_id, afip_ws, operation, "rechazo" if local else "fallo", source=source,
+                                  info=info, response_time=None if local else response_time, http_status=http_status,
+                                  move=move, move_ref=move_ref)
 
         try:
             if isolated:
@@ -758,6 +857,8 @@ class BlAfipStatus(models.Model):
         server_status=None,
         response_time=None,
         isolated=True,
+        source=None,
+        record_event=True,
     ):
         company_id = company.id if isinstance(company, models.BaseModel) else int(company)
         values = {
@@ -765,6 +866,9 @@ class BlAfipStatus(models.Model):
             "server_status": server_status or {},
             "response_time": response_time,
         }
+        # Cada respuesta va a la bitácora, también las que el freno de escrituras no anota en la fila de estado.
+        if record_event:
+            self._bl_note_consult(company_id, afip_ws, operation, "ok", source=source, response_time=response_time)
         try:
             if isolated:
                 with odoo.registry(self.env.cr.dbname).cursor() as cr:
@@ -845,7 +949,8 @@ class BlAfipStatus(models.Model):
         env_type = self.env["res.company"]._get_environment_type()
         for company_id, afip_ws in keys:
             status = self.sudo().search(self._status_domain(company_id, afip_ws, env_type), limit=1)
-            if status.state == "down":
+            # Con una simulación en curso frena como en un corte, sin tocar la fila.
+            if status and status._bl_effective_state() == "down":
                 results |= status
         return results
 
@@ -856,15 +961,24 @@ class BlAfipStatus(models.Model):
             return False
         if bool(cron.active) == bool(active):
             return True
+        progress_id = self.env.context.get("ir_cron_progress_id")
+        if not active and progress_id and self.env.context.get("cron_id") == cron.id:
+            # Desde la propia tarea: su fila la tiene tomada el que la corre mientras dura (Odoo 18). Se pide apagarla
+            # por el aviso de progreso y la apaga él al terminar.
+            self.env["ir.cron"].sudo().with_context(ir_cron_progress_id=progress_id)._notify_progress(
+                done=0, remaining=0, deactivate=True)
+            _logger.info("bl_afip_status: cron de verificacion desactivado al terminar esta vuelta")
+            return True
         vals = {"active": bool(active)}
         if active:
             vals["nextcall"] = fields.Datetime.now()
-        try:
-            cron.sudo().write(vals)
-        except Exception:
-            # ir.cron._try_lock usa NOWAIT. La fila puede estar tomada porque el
-            # cron se esta ejecutando, o porque otra transaccion acaba de tocarla.
-            # Se reintenta solo en la proxima verificacion.
+        # try_write toma la fila con NOWAIT dentro de un savepoint y, si está tomada, no escribe. write() en cambio
+        # deshace la transacción entera de quien llama (ir.cron._try_lock hace rollback antes del error): MEDIDO el
+        # 17/12 contra ARCA de homologación con un corte real, la tarea de recuperación encontró ARCA bien, cerró el
+        # corte, y el «ok» de la fila se perdió en cada vuelta: ARCA siguió «caído» y la caja sin facturar.
+        if not cron.sudo().try_write(vals):
+            # La fila puede estar tomada porque el cron se esta ejecutando, o porque otra transaccion acaba de
+            # tocarla. Se reintenta solo en la proxima verificacion.
             _logger.warning(
                 "bl_afip_status: no se pudo %s el cron de recuperacion (fila bloqueada). Se reintenta en la proxima verificacion.",
                 "activar" if active else "desactivar",
@@ -890,7 +1004,16 @@ class BlAfipStatus(models.Model):
             if lifted:
                 params.set_param(TEST_BLOCK_PARAM, "")
                 params.set_param(TEST_BLOCK_MODE_PARAM, "")
+                params.set_param(TEST_BLOCK_SINCE_PARAM, "")
+                self.env["bl.afip.cut"]._bl_end_simulation()
                 _logger.info("bl_afip_status: MODO PRUEBA vencido y levantado automaticamente")
+        if self._bl_test_block_active():
+            # Simulación en curso: no se consulta (daría la falla simulada) y la tarea sigue activa, porque es la que la
+            # levanta al vencer. Antes la mantenía activa la fila caída; ahora la simulación no toca la fila.
+            return
+        # Una marca que no se pudo levantar (el firewall) también mantiene activa la tarea: se reintenta en la vuelta
+        # siguiente.
+        test_pending = bool(params.get_param(TEST_BLOCK_PARAM))
 
         if not bl_try_advisory_lock(self.env.cr, SHARED_PROBE_LOCK):
             # Una pastilla o «Verificar ahora» está consultando ahora mismo: esa consulta alcanza.
@@ -898,7 +1021,8 @@ class BlAfipStatus(models.Model):
 
         down_statuses = self.sudo().search([("state", "=", "down")])
         if not down_statuses:
-            self._set_cron_active(False)
+            if not test_pending:
+                self._set_cron_active(False)
             return
 
         for status in down_statuses:
@@ -911,6 +1035,7 @@ class BlAfipStatus(models.Model):
                     operation="CronRecoveryHTTP",
                     response_excerpt=http_result.get("response_excerpt"),
                     http_status=http_result.get("http_status"),
+                    response_time=http_result.get("response_time"),
                 )
                 continue
 
@@ -921,6 +1046,7 @@ class BlAfipStatus(models.Model):
                     status.afip_ws,
                     operation="CronRecoveryDummy",
                     server_status=dummy_result.get("server_status") or {},
+                    response_time=dummy_result.get("response_time"),
                 )
             else:
                 status._register_failure(
@@ -930,12 +1056,13 @@ class BlAfipStatus(models.Model):
                     operation="CronRecoveryDummy",
                     response_excerpt=dummy_result.get("response_excerpt"),
                     http_status=dummy_result.get("http_status"),
+                    response_time=dummy_result.get("response_time"),
                 )
 
         # Reevaluacion final desde la transaccion del cron: el cursor secundario
         # de _apply_success no puede tocar ir_cron mientras el job corre (la fila
         # esta tomada por el runner), asi que el apagado se decide aca.
-        if not self.sudo().search_count([("state", "=", "down")]):
+        if not test_pending and not self.sudo().search_count([("state", "=", "down")]):
             self._set_cron_active(False)
 
     def _notify_bus(self, event, downtime=False):
@@ -949,22 +1076,97 @@ class BlAfipStatus(models.Model):
         }
         self.env["bus.bus"]._sendone("bl_afip_status", "bl_afip_status/update", payload)
 
+    def _bl_effective_state(self):
+        """Estado que ven las pastillas, el freno de Validar y la cola.
+
+        Con una simulación del modo de prueba en curso todo servicio se ve caído, como cuando la simulación escribía la
+        fila; la fila guarda solo lo real y no se toca. Al terminar la simulación vuelve a valer la fila.
+        """
+        self.ensure_one()
+        if self._bl_test_block_active():
+            return "down"
+        return self.state
+
+    def _bl_effective_message(self):
+        """Mensaje de la falla que ven la pastilla y el freno de Validar: el de la simulación mientras corre."""
+        self.ensure_one()
+        if self._bl_test_block_active():
+            return self._bl_test_error().get("message") or ""
+        return self.last_error_message or ""
+
+    @api.model
+    def _bl_test_block_since(self):
+        """Hora en que empezó la simulación en curso, o False."""
+        raw = self.env["ir.config_parameter"].sudo().get_param(TEST_BLOCK_SINCE_PARAM)
+        try:
+            return fields.Datetime.from_string(raw) if raw else False
+        except Exception:
+            return False
+
+    def _bl_effective_down_since(self):
+        """Desde cuándo se ve caído: el inicio de la simulación mientras corre."""
+        self.ensure_one()
+        if self._bl_test_block_active():
+            return self._bl_test_block_since()
+        return self.down_since
+
     def _bl_level(self):
         """Traduce el state del registro al vocabulario de niveles del chip POS."""
         self.ensure_one()
-        if self.state == "ok":
+        state = self._bl_effective_state()
+        if state == "ok":
             servers = [self.app_server_status, self.db_server_status, self.auth_server_status]
             if any(value and value != "OK" for value in servers):
                 return "warning"
-            threshold = self._get_param("slow_threshold_seconds", 5)
-            if threshold and self.response_time and self.response_time > threshold:
+            if self._bl_slow_open():
                 return "warning"
             return "ok"
-        if self.state == "down":
+        if state == "down":
             return "down"
-        if self.state == "error":
+        if state == "error":
             return "error"
         return "loading"
+
+    def _bl_state_label(self, labels=None):
+        """Texto del estado que ven la pastilla y la cola. Con error dice de qué: «Falla de configuración» (certificado,
+        clave, CUIT o permisos: lo corrige el administrador) o «ARCA responde con error»."""
+        self.ensure_one()
+        state = self._bl_effective_state()
+        if state == "error":
+            if self.last_error_type in CONFIG_CUT_TYPES:
+                return _("Falla de configuración")
+            return _("ARCA responde con error")
+        labels = labels or dict(self._fields["state"]._description_selection(self.env))
+        return labels.get(state, state)
+
+    def _bl_slow_open(self):
+        """Hay un rato lento abierto para este servicio.
+
+        La alerta sale de ahí, con el umbral de cada tipo de consulta, y no del tiempo de la última sonda contra un
+        valor fijo. Las simulaciones no cuentan.
+        """
+        self.ensure_one()
+        return bool(
+            self.env["bl.afip.cut"].sudo().search_count(
+                [
+                    ("company_id", "=", self.company_id.id),
+                    ("afip_ws", "=", self.afip_ws),
+                    ("env_type", "=", self.env_type),
+                    ("kind", "=", "lento"),
+                    ("test_mode", "=", False),
+                    ("ended_at", "=", False),
+                ],
+                limit=1,
+            )
+        )
+
+    @api.model
+    def _bl_cashier_threshold(self, statuses):
+        """El umbral que ve el cajero: el del pedido de factura en wsfe, en el ambiente en uso. Si no hay, el de Ajustes."""
+        thresholds = self.env["bl.afip.slow.threshold"]
+        if not statuses.filtered(lambda status: status.afip_ws == "wsfe"):
+            return thresholds._bl_settings_threshold()
+        return thresholds._bl_slow_threshold("wsfe", self.env["res.company"]._get_environment_type(), "cae")
 
     def _systray_payload(self):
         statuses = self.sudo().search([("company_id", "in", self.env.companies.ids)])
@@ -976,6 +1178,7 @@ class BlAfipStatus(models.Model):
         level = "ok" if statuses else "loading"
         worst = self.browse()
         services = []
+        thresholds = self.env["bl.afip.slow.threshold"]
         for status in statuses:
             status_level = status._bl_level()
             if LEVEL_SEVERITY[status_level] >= LEVEL_SEVERITY[level]:
@@ -988,17 +1191,20 @@ class BlAfipStatus(models.Model):
                     "afip_ws": (status.afip_ws or "").upper(),
                     "company": status.company_id.name,
                     "level": status_level,
-                    "state_label": state_labels.get(status.state, status.state),
+                    "state_label": status._bl_state_label(state_labels),
                     "endpoint": status.endpoint or "",
                     "last_check": fields.Datetime.to_string(status.last_check) or "",
                     "last_ok": fields.Datetime.to_string(status.last_ok) or "",
-                    "down_since": fields.Datetime.to_string(status.down_since) or "",
-                    "message": status.last_error_message or "",
+                    "down_since": fields.Datetime.to_string(status._bl_effective_down_since()) or "",
+                    "message": status._bl_effective_message(),
                     "failures": status.consecutive_failures,
                     # La pastilla de la caja muestra el servicio de su empresa y su diario.
                     "company_id": status.company_id.id,
                     "afip_ws_code": status.afip_ws or "",
                     "response_time": status.response_time or 0.0,
+                    # Rato lento abierto y desde cuánto es lento un pedido de factura de este servicio.
+                    "slow": status_level == "warning" and status._bl_slow_open(),
+                    "slow_threshold": thresholds._bl_slow_threshold(status.afip_ws, status.env_type, "cae"),
                     "interval_seconds": status._bl_probe_interval(),
                     "next_check_at": fields.Datetime.to_string(
                         status.last_check + timedelta(seconds=status._bl_probe_interval())
@@ -1009,7 +1215,7 @@ class BlAfipStatus(models.Model):
             )
         if worst and level != "ok":
             title = worst.name
-            message = worst.last_error_message or _("Revisa el detalle del servicio.")
+            message = worst._bl_effective_message() or _("Revisa el detalle del servicio.")
             app = worst.app_server_status or ""
             db = worst.db_server_status or ""
             auth = worst.auth_server_status or ""
@@ -1036,7 +1242,7 @@ class BlAfipStatus(models.Model):
             "next_check_at": fields.Datetime.to_string(min(next_checks)) if next_checks else "",
             "pos_down_mode": self._get_param("pos_down_mode", "block"),
             "pos_warn_on_pay": self._get_param("pos_warn_on_pay", True),
-            "slow_threshold": self._get_param("slow_threshold_seconds", 5),
+            "slow_threshold": self._bl_cashier_threshold(statuses),
             "visible": True,
             "level": level,
             "title": title,
@@ -1130,10 +1336,18 @@ class BlAfipStatus(models.Model):
             self._bl_apply_firewall(False)
         params.set_param(TEST_BLOCK_MODE_PARAM, mode if target_blocked else "")
 
+        now = fields.Datetime.now()
+        downtime = False
         if target_blocked:
+            # Uno de prueba que quedó abierto de antes no puede sumar lo de esta simulación.
+            self.env["bl.afip.cut"]._bl_end_simulation(stale=True)
             minutes = self._get_param("test_block_minutes", 15) or 15
-            until = fields.Datetime.now() + timedelta(minutes=minutes)
+            until = now + timedelta(minutes=minutes)
+            params.set_param(TEST_BLOCK_SINCE_PARAM, fields.Datetime.to_string(now))
             params.set_param(TEST_BLOCK_PARAM, fields.Datetime.to_string(until))
+            # La tarea de recuperación es la que levanta la simulación al vencer. Antes la activaba la fila caída; ahora
+            # la simulación no toca la fila.
+            self._set_cron_active(True)
             _logger.info(
                 "bl_afip_status: MODO PRUEBA ACTIVADO (%s) por %s hasta %s",
                 mode,
@@ -1141,12 +1355,27 @@ class BlAfipStatus(models.Model):
                 until,
             )
         else:
+            since = self._bl_test_block_since() if currently_blocked else False
+            downtime = max(int((now - since).total_seconds()), 0) if since else False
             params.set_param(TEST_BLOCK_PARAM, "")
+            params.set_param(TEST_BLOCK_SINCE_PARAM, "")
+            self.env["bl.afip.cut"]._bl_end_simulation()
             _logger.info("bl_afip_status: MODO PRUEBA DESACTIVADO por %s", self.env.user.login)
 
         self._ensure_statuses()
-        for status in self.sudo().search([]):
+        statuses = self.sudo().search([])
+        real_before = {status.id: status.state for status in statuses}
+        for status in statuses:
             status._probe_http(persist=True)
+        # Las pastillas abiertas se enteran por este aviso, como cuando la simulación cambiaba la fila. Si la consulta
+        # cambió la fila de verdad, ya avisó ella.
+        for status in statuses:
+            if status.state != real_before[status.id] or status.state == "down":
+                continue
+            if target_blocked:
+                status._notify_bus(event="down", downtime=False)
+            else:
+                status._notify_bus(event="recovered" if status.state == "ok" else "down", downtime=downtime)
         return self._systray_payload()
 
     def action_probe_http(self):

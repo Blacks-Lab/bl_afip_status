@@ -12,6 +12,7 @@
                 <field name="name" string="Orden"/>
                 <field name="config_id" string="Caja"/>
                 <field name="bl_invoice_queued_at" string="Cobrada"/>
+                <field name="bl_invoice_entered_at" string="Entró a la cola" optional="show"/>
                 <field name="amount_total" string="Total" widget="monetary"/>
                 <field name="bl_invoice_attempts" string="Intentos"/>
                 <field name="bl_invoice_last_result" string="Último resultado"/>

@@ -63,7 +63,8 @@ class BlAfipCaeCustody(models.Model):
     document_code = fields.Char(string="Tipo de comprobante", readonly=True)
     number = fields.Integer(string="Número", readonly=True)
     state = fields.Selection(STATES, string="Estado", required=True, default="requesting", index=True, readonly=True)
-    move_id_int = fields.Integer(string="Id de la factura", readonly=True)
+    # Con índice: el resumen de ventas de cada corte busca aquí la hora del CAE de sus facturas.
+    move_id_int = fields.Integer(string="Id de la factura", readonly=True, index=True)
     move_name = fields.Char(string="Comprobante", readonly=True)
     amount_total = fields.Monetary(string="Importe", currency_field="currency_id", readonly=True)
     partner_vat = fields.Char(string="CUIT/DNI del receptor", readonly=True)

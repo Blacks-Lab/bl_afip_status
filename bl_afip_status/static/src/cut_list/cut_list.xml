@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Copyright 2026 Ernesto Bernis - BlackLabs -->
+<templates xml:space="preserve">
+    <t t-name="bl_afip_status.CutListView" t-inherit="web.ListView" t-inherit-mode="primary">
+        <xpath expr="//t[@t-component='props.Renderer']" position="before">
+            <div class="o_bl_cut_band">
+                <t t-if="band.rows.length">
+                    <span class="o_bl_cut_band_title">Lento desde, hoy:</span>
+                    <t t-foreach="band.rows" t-as="row" t-key="row.id">
+                        <span class="o_bl_cut_band_item">
+                            <t t-esc="row.label"/> <b><t t-esc="row.value"/><t t-if="row.waiting">*</t></b>
+                            <span class="o_bl_cut_band_muted">(habitual <t t-esc="row.typical"/>)</span>
+                        </span>
+                    </t>
+                    <span class="o_bl_cut_band_muted">
+                        <t t-if="band.rows.some((row) => row.waiting)">* Vale el de Ajustes hasta juntar un día de tiempos de ARCA. </t>
+                        Lo habitual de 30 días + 15 %, piso de 1 s.<t t-if="band.computed"> Calculado el <t t-esc="band.computed"/>.</t>
+                    </span>
+                </t>
+                <span t-else="">Lento desde <b t-esc="band.settings"/>, el valor de Ajustes, hasta juntar un día de tiempos de ARCA.</span>
+                <span t-if="band.before" class="o_bl_cut_band_before">antes: <t t-esc="band.before"/></span>
+            </div>
+        </xpath>
+    </t>
+</templates>

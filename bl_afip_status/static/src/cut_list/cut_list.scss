@@ -1,0 +1,21 @@
+/* Copyright 2026 Ernesto Bernis - BlackLabs */
+/* Banda del umbral arriba de la lista de cortes (maqueta 05a): ámbar, como el estado lento de la pastilla. */
+.o_bl_cut_band {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 0.9rem;
+    align-items: baseline;
+    margin: 0.5rem 1rem;
+    padding: 0.35rem 0.7rem;
+    font-size: 0.8125rem;
+    background: #fff7ed;
+    border: 1px solid #fbd38d;
+    border-left: 5px solid #c2410c;
+    border-radius: 9px;
+    b { color: #9a3412; }
+    .o_bl_cut_band_title { font-weight: 600; }
+    .o_bl_cut_band_item { white-space: nowrap; }
+    .o_bl_cut_band_item .o_bl_cut_band_muted { margin-left: 0.25rem; }
+    .o_bl_cut_band_muted { color: #6b7280; }
+    .o_bl_cut_band_before { margin-left: auto; color: #a35a00; font-size: 0.75rem; }
+}

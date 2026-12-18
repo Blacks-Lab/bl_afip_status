@@ -1,0 +1,38 @@
+/* Copyright 2026 Ernesto Bernis - BlackLabs */
+/* Ficha de un corte: entra entera en una pantalla de 1366x768, como la maqueta aprobada, aunque el corte tenga
+   muchas consultas o cientos de líneas del log. MEDIDO en el banco: con las filas de lista de Odoo (38 px) y el log sin
+   tope, la ficha medía 899 px de alto para 639 px de espacio. */
+.o_bl_cut_form {
+    // Listas de consultas y de la cola, compactas como en la maqueta (filas de 26 px en vez de 38).
+    .o_list_table {
+        font-size: 0.8125rem;
+
+        thead th,
+        tbody td {
+            padding-top: 0.2rem;
+            padding-bottom: 0.2rem;
+        }
+
+        // Las filas vacías que Odoo agrega para completar la lista no muestran nada y ocupan alto.
+        tbody tr:not(.o_data_row) {
+            display: none;
+        }
+    }
+
+    // Un poco menos de margen arriba y abajo de la hoja: con más de seis consultas, el archivo y el log lleno, la
+    // ficha se pasaba unos 25 px de los 768.
+    .o_form_sheet {
+        padding-top: 1rem;
+        padding-bottom: 1rem;
+    }
+
+    h5 {
+        margin-bottom: 0.35rem;
+    }
+
+    // Las líneas del log: alto fijo y desplazamiento adentro del recuadro.
+    .o_bl_cut_log {
+        max-height: 5rem;
+        overflow-y: auto;
+    }
+}

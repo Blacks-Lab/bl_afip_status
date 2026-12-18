@@ -1,6 +1,7 @@
 import copy
 import logging
 import re
+import time
 from datetime import datetime
 from functools import partial
 
@@ -14,6 +15,7 @@ from odoo.tools import float_compare
 
 from odoo.addons.l10n_ar_afipws_fe.afip_utils import get_invoice_number_from_response
 
+from .afip_error import classify_afip_error
 from .bl_afip_cursor import BlAfipAbort, BlAfipRetry
 
 _logger = logging.getLogger(__name__)
@@ -38,6 +40,14 @@ ARCA_INTERNAL_CODES = {"500", "501", "502"}
 # Rechazos que no son de la factura sino de las credenciales (600, ValidacionDeToken: la CUIT no está en la lista de
 # relaciones del certificado): frenan todas las facturas de la empresa hasta que se corrigen.
 CREDENTIAL_CODES = {"600"}
+
+
+def bl_local_failure(note):
+    """Falla que detecta la custodia del módulo (datos distintos del CAE ya dado), no ARCA: va a la bitácora como rechazo
+    y no abre un corte de ARCA."""
+    error = UserError(note)
+    error.bl_local = True
+    return error
 
 # Código de ARCA para «no existen datos» en la consulta de un comprobante.
 ARCA_NOT_FOUND = "602"
@@ -109,6 +119,36 @@ class AccountMove(models.Model):
             if order and order.uuid:
                 return "pos:%s" % order.uuid
         return "move:%s" % self.id
+
+    def _bl_event_source(self):
+        """Origen del pedido para la bitácora de consultas: «caja» si viene de una venta de la caja o de su cola."""
+        self.ensure_one()
+        if self.env.context.get("bl_queue_run") or self._bl_sale_key().startswith("pos:"):
+            return "caja"
+        return "factura"
+
+    def _bl_cae_event(self, afip_ws, result, elapsed, error=None, message=None):
+        """Deja en la bitácora un pedido de CAE que no pasa por `_register_failure`. Nunca lanza.
+
+        Va después de que la custodia confirmó lo suyo, por su propia conexión aparte.
+        """
+        try:
+            info = {}
+            if result == "fallo":
+                info = classify_afip_error(error or UserError(message or _("ARCA no respondió")))
+                if self.env["bl.afip.status"]._bl_test_block_active():
+                    info["test_mode"] = True
+            elif result == "rechazo":
+                info = {"summary": message or _("ARCA rechazó el comprobante")}
+            ref = self._bl_sale_key()
+            if self.name and self.name != "/":
+                ref = "%s %s" % (ref, self.name)
+            self.env["bl.afip.status"]._bl_note_consult(
+                self.company_id.id, afip_ws, "CAESolicitar", result, source=self._bl_event_source(), info=info,
+                response_time=elapsed, move=self, move_ref=ref,
+            )
+        except Exception:
+            _logger.warning("bl_afip_status: no se pudo guardar el pedido de CAE en la bitácora", exc_info=True)
 
     def _bl_custody_values(self, ws, afip_ws):
         self.ensure_one()
@@ -289,7 +329,7 @@ class AccountMove(models.Model):
                     cae=saved["cae"],
                     fields=", ".join(differences),
                 ),
-                failure=UserError(note),
+                failure=bl_local_failure(note),
             )
         self._bl_load_ws(
             ws,
@@ -357,7 +397,7 @@ class AccountMove(models.Model):
                 custody._bl_mark_mismatch(blocking["id"], note)
                 raise BlAfipAbort(
                     _("%(note)s No se pidió otro CAE. Quedó registrado para que lo revise un administrador.", note=note),
-                    failure=UserError(note),
+                    failure=bl_local_failure(note),
                 )
             custody._bl_mark_authorized(
                 blocking["id"],
@@ -401,16 +441,21 @@ class AccountMove(models.Model):
         invoice = copy.deepcopy(getattr(ws, "factura", None))
         error = None
         result = None
+        # Cada pedido deja una sola consulta en la bitácora: la escribe este método cuando el pedido termina acá, o
+        # `_register_failure` cuando sale con una falla para registrar (con el tiempo que lleva la excepción).
+        started = time.monotonic()
         try:
             result = super().pyafipws_request_autorization(ws, afip_ws)
         except CONCURRENCY_ERRORS:
             raise
         except Exception as exc:
             error = exc
+        elapsed = round(time.monotonic() - started, 3)
         outcome = _ws_outcome(ws, error)
         message = _ws_message(ws, error)
         if outcome == "authorized":
             self._bl_keep_cae(ws, custody_id, message)
+            self._bl_cae_event(afip_ws, "ok", elapsed)
             return result
         if outcome == "rejected":
             # Rechazo con motivo: no se reintenta y no se confirma nada. adhoc confirmaría la factura con
@@ -420,14 +465,21 @@ class AccountMove(models.Model):
             # todos. Sí el de credenciales, que frena a todas. MEDIDO el 16/12 en el banco: un rechazo 10015 dejaba el
             # servicio en «Error», con un incidente y el aviso de caído.
             codes = set(re.split(r"[\s,;]+", _ws_text(ws, "ErrCode").strip())) - {""}
+            credential = bool(codes & CREDENTIAL_CODES)
+            if not credential:
+                # El de credenciales lo deja `_register_failure`, como falla de configuración.
+                self._bl_cae_event(afip_ws, "rechazo", elapsed, message=message)
             raise BlAfipAbort(
                 _("ARCA rechazó el comprobante: %(reason)s", reason=message or _("sin motivo informado")),
-                failure=UserError(message or _("ARCA rechazó el comprobante")) if codes & CREDENTIAL_CODES else None,
+                failure=UserError(message or _("ARCA rechazó el comprobante")) if credential else None,
+                response_time=elapsed,
             )
         if afip_ws not in CONSULT_SERVICES:
             # Sin consulta posible: queda como lo resuelve adhoc hoy.
             custody._bl_mark_rejected(custody_id, message or _("Sin respuesta de ARCA, en un servicio sin consulta."))
             if error is not None:
+                # La registra `do_pyafipws_request_cae`, con este tiempo.
+                error.bl_response_time = elapsed
                 raise error
             return result
         request_xml = _ws_text(ws, "XmlRequest")
@@ -444,10 +496,13 @@ class AccountMove(models.Model):
                 custody._bl_mark_mismatch(custody_id, note)
                 raise BlAfipAbort(
                     _("%(note)s No se pidió otro CAE. Quedó registrado para que lo revise un administrador.", note=note),
-                    failure=UserError(note),
+                    failure=bl_local_failure(note),
+                    response_time=elapsed,
                 )
             self._bl_load_ws(ws, found["cae"], found["cae_due_date"], request_xml or found["xml_request"], found["xml_response"])
             self._bl_keep_cae(ws, custody_id, _("Sin respuesta al pedir; la consulta a ARCA confirmó el CAE."), source="consult")
+            # El pedido no tuvo respuesta aunque ARCA lo autorizó: es una falla del pedido.
+            self._bl_cae_event(afip_ws, "fallo", elapsed, error=failure)
             return result
         if found is None:
             # No se sabe si autorizó: la fila queda «Pidiendo» y nadie pide otro CAE para esta venta ni este número
@@ -459,6 +514,7 @@ class AccountMove(models.Model):
                 ),
                 failure=failure,
                 retry=True,
+                response_time=elapsed,
             )
         custody._bl_mark_rejected(
             custody_id, _("Sin respuesta de ARCA; la consulta confirmó que no se autorizó. %s") % (message or "")
@@ -471,8 +527,10 @@ class AccountMove(models.Model):
                 ),
                 failure=failure,
                 retry=True,
+                response_time=elapsed,
             )
-        # Un solo reintento, con una fila nueva.
+        # Un solo reintento, con una fila nueva. El primer pedido queda en la bitácora; el reintento deja el suyo.
+        self._bl_cae_event(afip_ws, "fallo", elapsed, error=failure)
         new_id = custody._bl_reserve(values)
         if not new_id:
             raise BlAfipAbort(self._bl_other_process_message(), retry=True)
@@ -528,7 +586,8 @@ class AccountMove(models.Model):
             ws.ErrMsg = abort.message
             if abort.failure is not None:
                 self.env["bl.afip.status"]._register_failure(
-                    self.company_id, afip_ws, abort.failure, operation="CAESolicitar", move=self
+                    self.company_id, afip_ws, abort.failure, operation="CAESolicitar", move=self,
+                    response_time=abort.response_time,
                 )
             return None
 
@@ -553,7 +612,7 @@ class AccountMove(models.Model):
 
         down = status_model._precheck_before_invoicing(self)
         if down and status_model._get_param("block_invoice_when_down", True):
-            message = down[0].last_error_message or _(
+            message = down[0]._bl_effective_message() or _(
                 "ARCA no está disponible temporalmente para emitir comprobantes electrónicos."
             )
             raise UserError(
@@ -573,8 +632,13 @@ class AccountMove(models.Model):
                 and status_model._get_param("test_block_mode", "soft") == "soft"
             ):
                 raise RuntimeError("HTTP 503 simulado por el modo de prueba de BlackLabs")
-            # Con la marca, el último número que no informa ARCA frena el pedido en lugar de usar el de Odoo.
-            return super(AccountMove, self.with_context(bl_afip_requesting=True)).do_pyafipws_request_cae()
+            # Con la marca, el último número que no informa ARCA frena el pedido en lugar de usar el de Odoo. El origen
+            # va a la bitácora de la consulta del último número.
+            first = self._bl_afip_first_move_with_ws()
+            source = first._bl_event_source() if first else "factura"
+            return super(
+                AccountMove, self.with_context(bl_afip_requesting=True, bl_afip_source=source)
+            ).do_pyafipws_request_cae()
         except BlAfipAbort as abort:
             # Corta antes de que adhoc confirme: la operación vuelve atrás entera y no queda una factura con «/».
             message = abort.message
@@ -586,6 +650,7 @@ class AccountMove(models.Model):
                     abort.failure,
                     operation="CAESolicitar",
                     move=move,
+                    response_time=abort.response_time,
                 )
                 if info.get("error_type") not in (None, "unknown") and info.get("summary"):
                     message = "%s\n\n%s" % (message, info["summary"])
@@ -605,6 +670,7 @@ class AccountMove(models.Model):
                 error,
                 operation="CAESolicitar",
                 move=move,
+                response_time=getattr(error, "bl_response_time", None),
             )
             if info.get("error_type") == "unknown":
                 raise
@@ -619,5 +685,6 @@ class AccountMove(models.Model):
                 error,
                 operation="CAESolicitar",
                 move=move,
+                response_time=getattr(error, "bl_response_time", None),
             )
             raise UserError("%s\n\n%s" % (info["message"], info["summary"])) from error

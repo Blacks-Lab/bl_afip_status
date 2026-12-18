@@ -45,7 +45,17 @@ class ResConfigSettings(models.TransientModel):
         config_parameter="bl_afip_status.test_block_minutes",
         default=15,
     )
-    bl_afip_slow_threshold_seconds = fields.Integer(string="Encender ARCA ALERTA si tarda más de (segundos)")
+    # Lentitud y registro de cortes: el valor de Ajustes vale hasta juntar un día de tiempos; después, el recalculado.
+    bl_afip_slow_threshold_seconds = fields.Integer(string="Lento desde: empieza en (segundos)")
+    bl_afip_slow_threshold_today = fields.Char(string="Umbral de hoy", compute="_compute_bl_afip_slow_threshold_today")
+
+    @api.depends("company_id")
+    def _compute_bl_afip_slow_threshold_today(self):
+        # El del pedido de factura en wsfe, en el ambiente en uso (el mismo que recibe la pastilla).
+        env_type = self.env["res.company"]._get_environment_type()
+        text = self.env["bl.afip.slow.threshold"]._bl_today_text("wsfe", env_type, "cae")
+        for settings in self:
+            settings.bl_afip_slow_threshold_today = text
 
     @api.model
     def get_values(self):
@@ -81,3 +91,7 @@ class ResConfigSettings(models.TransientModel):
 
     def action_bl_afip_open_missing(self):
         return self.env["ir.actions.act_window"]._for_xml_id("bl_afip_status.action_bl_afip_missing_wizard")
+
+    def action_bl_afip_open_cuts(self):
+        """«Ver cortes…» de la opción 15: la lista de cortes y ratos lentos."""
+        return self.env["bl.afip.cut"].bl_action_open_cuts()

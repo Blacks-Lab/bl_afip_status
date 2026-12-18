@@ -41,13 +41,19 @@ export class BlAfipPosDetail extends Component {
     }
 
     get estado() {
+        // Con error, el servidor dice de qué: «Falla de configuración» o «ARCA responde con error», igual que el escritorio y la cola.
+        if (this.level === "error" && this.service.state_label) {
+            return this.service.state_label;
+        }
         return levelInfo(this.level).estado;
     }
 
     get message() {
         const text = levelInfo(this.level).message;
         if (this.level === "warning") {
-            return text.toString().replace("%s", this.pos.blAfip.payload.slow_threshold || 5);
+            // El umbral se recalcula cada día: se muestra con un decimal y coma, «más de 1,0 s».
+            const threshold = Number(this.pos.blAfip.payload.slow_threshold) || 5;
+            return text.toString().replace("%s", threshold.toFixed(1).replace(".", ","));
         }
         return text;
     }

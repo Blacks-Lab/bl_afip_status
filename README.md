@@ -5,9 +5,9 @@ facturación electrónica, custodia de cada CAE y facturas en espera en el Punto
 
 ## Módulos incluidos
 
-- **bl_afip_status** (18.0.1.2.0): módulo principal. Estado de WSAA y WSFE, incidentes, pastilla en la barra superior,
+- **bl_afip_status** (18.0.1.4.0): módulo principal. Estado de WSAA y WSFE, incidentes, pastilla en la barra superior,
   freno de *Validar* con ARCA caído, custodia de CAE y búsqueda de comprobantes que ARCA autorizó y Odoo no tiene.
-- **bl_afip_status_pos** (18.0.1.0.0): complemento para el Punto de venta. Se instala solo si el Punto de venta está
+- **bl_afip_status_pos** (18.0.1.1.0): complemento para el Punto de venta. Se instala solo si el Punto de venta está
   instalado; si el Punto de venta se instala después, se habilita automáticamente.
 - **bl_afip_status_sale**: puente opcional que consulta a ARCA al crear una orden de venta.
 
@@ -25,6 +25,16 @@ facturación electrónica, custodia de cada CAE y facturas en espera en el Punto
   vuelve a probar cada minuto y se apaga sola cuando el servicio vuelve.
 - Si ARCA responde, pero lento, se enciende **ARCA ALERTA** (umbral configurable).
 - Al facturar no se hace una consulta aparte: el freno lee el estado guardado.
+
+### Registro de cortes de ARCA
+
+- Cada corte real de ARCA queda registrado: cuándo empezó y terminó, cuánto duró, qué servicio cayó, cada consulta que
+  se hizo mientras tanto, qué hizo la cola de facturas en espera y cuánto se vendió durante el corte.
+- Los cortes se ven en una lista con filtros (menú *Cortes*, solo administradores) y, además, en un archivo aparte por
+  base y por mes junto al log de Odoo (`bl_afip_cortes-<base>-AAAA-MM.log`), que se guarda 3 meses.
+- Una ARCA lenta que sigue facturando no cuenta como corte: enciende **ARCA ALERTA** y queda registrada aparte.
+- Lo que se considera lento se recalcula solo: un 15 % más que lo normal de los últimos 30 días, con un piso de 1 s.
+  Lo que tarda ARCA todos los días no se toma como lentitud.
 
 ### Ningún CAE se pierde
 
@@ -53,7 +63,7 @@ En Ajustes, pestaña BlackLabs:
 | Espera máxima de una respuesta de ARCA | 8 s |
 | Con ARCA operativo, consultar cada | 5 min |
 | Con ARCA caído, volver a probar cada | 60 s |
-| Encender ARCA ALERTA si tarda más de | 5 s |
+| Lento desde: empieza en (después se ajusta solo con los tiempos de los últimos 30 días) | 5 s |
 | Consultar a ARCA al crear una orden de venta (con el puente de Ventas) | sí |
 | Qué hace la caja con ARCA caído | frenar |
 | Avisar al tocar *Pago* con ARCA caído | sí |

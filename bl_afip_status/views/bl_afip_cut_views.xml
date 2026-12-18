@@ -1,0 +1,180 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- Cortes de ARCA y ratos lentos: solo lectura, solo administradores. Sale de lo ya guardado. -->
+    <record id="view_bl_afip_cut_list" model="ir.ui.view">
+        <field name="name">bl.afip.cut.list</field>
+        <field name="model">bl.afip.cut</field>
+        <field name="arch" type="xml">
+            <list create="false" edit="false" delete="false" js_class="bl_afip_cut_list"
+                  decoration-danger="not ended_at and not test_mode"
+                  decoration-warning="kind == 'lento' and not test_mode"
+                  decoration-muted="test_mode">
+                <field name="kind" column_invisible="True"/>
+                <field name="is_config" column_invisible="True"/>
+                <field name="test_mode" column_invisible="True"/>
+                <field name="ended_at" column_invisible="True"/>
+                <field name="kind_label" string="Tipo" widget="badge"
+                       decoration-danger="kind == 'corte' and not is_config and not test_mode"
+                       decoration-warning="kind == 'lento' and not test_mode"
+                       decoration-info="is_config and not test_mode"
+                       decoration-muted="test_mode"/>
+                <field name="company_id" groups="base.group_multi_company" optional="hide"/>
+                <field name="ws_label" string="Servicio"/>
+                <field name="started_label" string="Inicio"/>
+                <field name="ended_label" string="Fin"/>
+                <field name="duration_label" string="Duración" class="text-end"/>
+                <field name="queries_label" string="Consultas" class="text-end"/>
+                <field name="sales_label" string="Ventas en la franja" class="text-end"/>
+                <field name="state_label" string="Estado"/>
+            </list>
+        </field>
+    </record>
+
+    <record id="view_bl_afip_cut_search" model="ir.ui.view">
+        <field name="name">bl.afip.cut.search</field>
+        <field name="model">bl.afip.cut</field>
+        <field name="arch" type="xml">
+            <search>
+                <field name="afip_ws" string="Servicio"/>
+                <field name="company_id" groups="base.group_multi_company"/>
+                <!-- En un mismo grupo: tildar dos suma los dos. -->
+                <filter name="f_corte" string="Cortes"
+                        domain="[('kind', '=', 'corte'), ('is_config', '=', False), ('test_mode', '=', False)]"/>
+                <filter name="f_lento" string="Lento" domain="[('kind', '=', 'lento'), ('test_mode', '=', False)]"/>
+                <filter name="f_config" string="Falla de configuración"
+                        domain="[('is_config', '=', True), ('test_mode', '=', False)]"/>
+                <filter name="f_prueba" string="Prueba" domain="[('test_mode', '=', True)]"/>
+                <separator/>
+                <filter name="f_abierto" string="Abiertos" domain="[('ended_at', '=', False)]"/>
+                <filter name="f_inicio" string="Inicio" date="started_at"/>
+            </search>
+        </field>
+    </record>
+
+    <record id="view_bl_afip_cut_form" model="ir.ui.view">
+        <field name="name">bl.afip.cut.form</field>
+        <field name="model">bl.afip.cut</field>
+        <field name="arch" type="xml">
+            <form create="false" edit="false" delete="false" class="o_bl_cut_form">
+                <sheet>
+                    <field name="kind" invisible="1"/>
+                    <field name="has_pos" invisible="1"/>
+                    <field name="type_changes" invisible="1"/>
+                    <field name="file_path" invisible="1"/>
+                    <field name="file_failed" invisible="1"/>
+                    <field name="ended_at" invisible="1"/>
+                    <field name="events_more_label" invisible="1"/>
+                    <field name="queue_note" invisible="1"/>
+                    <div class="oe_title">
+                        <h2><field name="title_label"/></h2>
+                    </div>
+                    <div class="d-flex flex-wrap gap-5 border rounded px-3 py-2 mb-2">
+                        <div><div class="text-muted small">Inicio</div><field name="started_label" class="fw-bold"/></div>
+                        <div><div class="text-muted small">Fin</div><field name="ended_label" class="fw-bold"/></div>
+                        <div><div class="text-muted small">Duración</div><field name="duration_label" class="fw-bold"/></div>
+                        <div><div class="text-muted small">Consultas</div><field name="queries_label" class="fw-bold"/></div>
+                        <div><div class="text-muted small">Volvió con</div><field name="closed_label" class="fw-bold"/></div>
+                    </div>
+                    <div class="mb-1" invisible="not type_changes">
+                        Cambios de tipo adentro del mismo corte: <field name="type_changes" class="d-inline"/>
+                    </div>
+                    <div class="text-muted mb-1" invisible="not file_path">
+                        También está en el archivo aparte del servidor: <field name="file_path" class="d-inline"/> (3 meses).
+                    </div>
+                    <div class="alert alert-warning py-1 mb-1" role="alert" invisible="not file_failed">
+                        Algunas líneas no se pudieron guardar en el archivo aparte.
+                    </div>
+                    <div class="row g-2">
+                        <div class="col-lg-6">
+                            <div class="border rounded p-2 h-100">
+                                <h5>Consultas a ARCA</h5>
+                                <field name="event_head_ids" nolabel="1" readonly="1">
+                                    <list create="false" edit="false" delete="false" no_open="1">
+                                        <field name="at_label" string="Hora"/>
+                                        <field name="operation" string="Operación"/>
+                                        <field name="result_label" string="Resultado"/>
+                                        <field name="error_label" string="Falla"/>
+                                        <field name="time_label" string="Tardó" class="text-end"/>
+                                    </list>
+                                </field>
+                                <div class="text-muted small" invisible="not events_more_label">
+                                    <field name="events_more_label"/>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="col-lg-6">
+                            <div class="border rounded p-2 h-100">
+                                <h5>Qué hizo la cola</h5>
+                                <div class="text-muted" invisible="not queue_note"><field name="queue_note"/></div>
+                                <field name="queue_action_ids" nolabel="1" readonly="1" invisible="queue_note">
+                                    <list create="false" edit="false" delete="false" no_open="1">
+                                        <field name="at_label" string="Hora"/>
+                                        <field name="action" string="Acción"/>
+                                        <field name="order_ref" string="Venta"/>
+                                        <field name="amount_label" string="Importe" class="text-end"/>
+                                        <field name="detail" string="Detalle" optional="hide"/>
+                                    </list>
+                                </field>
+                            </div>
+                        </div>
+                        <div class="col-lg-6">
+                            <div class="border rounded p-2 h-100">
+                                <h5>Cuánto se vendió en la franja</h5>
+                                <div class="d-flex flex-wrap gap-5 mb-2" invisible="not has_pos">
+                                    <div><div class="text-muted small">Ventas cobradas</div><field name="sales_count" class="fs-4 fw-bold"/></div>
+                                    <div><div class="text-muted small">Importe</div><field name="sales_amount_label" class="fs-4 fw-bold"/></div>
+                                    <div><div class="text-muted small">Con factura</div><field name="sales_invoiced" class="fs-4 fw-bold"/></div>
+                                    <div><div class="text-muted small">Sin factura</div><field name="sales_uninvoiced" class="fs-4 fw-bold"/></div>
+                                </div>
+                                <div class="d-flex flex-wrap gap-5 mb-2" invisible="has_pos">
+                                    <div><div class="text-muted small">Facturas de cliente</div><field name="invoices_count" class="fs-4 fw-bold"/></div>
+                                    <div><div class="text-muted small">Importe</div><field name="invoices_amount_label" class="fs-4 fw-bold"/></div>
+                                    <div><div class="text-muted small">Autorizadas</div><field name="invoices_authorized" class="fs-4 fw-bold"/></div>
+                                    <div><div class="text-muted small">Sin autorizar</div><field name="invoices_unauthorized" class="fs-4 fw-bold"/></div>
+                                </div>
+                                <div class="text-muted small">Sale de lo ya guardado: no cambia nada de la venta ni de la caja.</div>
+                            </div>
+                        </div>
+                        <div class="col-lg-6">
+                            <div class="border rounded p-2 h-100">
+                                <h5>Líneas del log de Odoo</h5>
+                                <field name="live_log" nolabel="1" class="font-monospace small o_bl_cut_log" widget="text" invisible="ended_at"/>
+                                <field name="log_lines" nolabel="1" class="font-monospace small o_bl_cut_log" widget="text" invisible="not ended_at"/>
+                                <div class="text-muted small">Las credenciales salen siempre tapadas, en la pantalla y en el archivo.</div>
+                            </div>
+                        </div>
+                    </div>
+                </sheet>
+            </form>
+        </field>
+    </record>
+
+    <record id="action_bl_afip_cut" model="ir.actions.act_window">
+        <field name="name">Cortes de ARCA</field>
+        <field name="res_model">bl.afip.cut</field>
+        <field name="view_mode">list,form</field>
+        <field name="search_view_id" ref="view_bl_afip_cut_search"/>
+        <field name="context">{'search_default_f_corte': 1, 'search_default_f_lento': 1, 'search_default_f_config': 1}</field>
+        <field name="help" type="html">
+            <p class="o_view_nocontent_smiling_face">Todavía no hubo cortes de ARCA.</p>
+            <p>Cada corte empieza con la primera consulta que falla y termina con la primera que vuelve a responder.
+               Las simulaciones del modo de prueba se ven con el filtro «Prueba».</p>
+        </field>
+    </record>
+
+    <!-- El menú arma primero lo pendiente y después abre la lista: así se ve lo último, ya ordenado. -->
+    <record id="action_bl_afip_cut_open" model="ir.actions.server">
+        <field name="name">Cortes de ARCA</field>
+        <field name="model_id" ref="model_bl_afip_cut"/>
+        <field name="state">code</field>
+        <field name="groups_id" eval="[(4, ref('base.group_system'))]"/>
+        <field name="code">action = model.bl_action_open_cuts()</field>
+    </record>
+
+    <menuitem id="menu_bl_afip_cut"
+              name="Cortes"
+              parent="menu_bl_afip_status_root"
+              action="action_bl_afip_cut_open"
+              sequence="15"
+              groups="base.group_system"/>
+</odoo>

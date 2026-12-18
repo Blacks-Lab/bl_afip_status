@@ -82,6 +82,29 @@
                                         <div class="cfg-op-ayuda">Cuando responde, todas las pastillas vuelven a verde y Validar se destraba.</div>
                                     </div>
                                 </div>
+                                <div class="cfg-grupo-col">Lentitud y registro de cortes</div>
+                                <div class="cfg-op">
+                                    <div class="cfg-op-num">14</div>
+                                    <div class="cfg-op-cuerpo">
+                                        <div class="cfg-op-linea">
+                                            <div class="cfg-op-tit">Lento desde: empieza en</div>
+                                            <span class="cfg-num-campo"><field name="bl_afip_slow_threshold_seconds" class="cfg-corto"/> <span class="cfg-unidad">segundos</span></span>
+                                        </div>
+                                        <div class="cfg-op-ayuda">Se recalcula solo cada día: lo habitual de 30 días + 15 %, piso de 1 s, sin techo.</div>
+                                        <div class="cfg-op-ayuda"><field name="bl_afip_slow_threshold_today" readonly="1"/></div>
+                                    </div>
+                                </div>
+                                <div class="cfg-op">
+                                    <div class="cfg-op-num">15</div>
+                                    <div class="cfg-op-cuerpo">
+                                        <div class="cfg-op-linea">
+                                            <div class="cfg-op-tit">Guardar cada corte y cada rato lento con su detalle</div>
+                                            <button name="action_bl_afip_open_cuts" type="object" string="Ver cortes…" class="cfg-btn text-nowrap"
+                                                groups="base.group_system"/>
+                                        </div>
+                                        <div class="cfg-candado">🔒 Siempre activo: pantalla para el administrador y archivo aparte. Se borra solo a los 3 meses.</div>
+                                    </div>
+                                </div>
                             </div>
                             <div class="cfg-col">
                                 <div class="cfg-grupo-col">Ventas</div>
@@ -131,15 +154,6 @@
                                         <div class="cfg-op-linea">
                                             <div class="cfg-op-tit">Minutos hasta el desbloqueo automático</div>
                                             <span class="cfg-num-campo"><field name="bl_afip_test_block_minutes" class="cfg-corto"/></span>
-                                        </div>
-                                    </div>
-                                </div>
-                                <div class="cfg-op">
-                                    <div class="cfg-op-num">14</div>
-                                    <div class="cfg-op-cuerpo">
-                                        <div class="cfg-op-linea">
-                                            <div class="cfg-op-tit">Encender ARCA ALERTA si tarda más de</div>
-                                            <span class="cfg-num-campo"><field name="bl_afip_slow_threshold_seconds" class="cfg-corto"/> <span class="cfg-unidad">segundos</span></span>
                                         </div>
                                     </div>
                                 </div>

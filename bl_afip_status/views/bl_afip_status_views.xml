@@ -34,7 +34,8 @@
                 </header>
                 <sheet>
                     <div class="oe_button_box" name="button_box">
-                        <button class="oe_stat_button" type="object" name="action_view_incidents" icon="fa-exclamation-triangle">
+                        <button class="oe_stat_button" type="object" name="action_view_incidents" icon="fa-exclamation-triangle"
+                                groups="base.group_system">
                             <field name="incident_count" widget="statinfo" string="Incidentes"/>
                         </button>
                     </div>
@@ -183,10 +184,12 @@
               sequence="10"
               groups="base.group_user"/>
 
+    <!-- Solo el administrador. «-base.group_user» saca el grupo que tenía en la 1.2.0: al actualizar, Odoo suma los
+         grupos de un menú y no quita los anteriores. -->
     <menuitem id="menu_bl_afip_incident"
               name="Incidentes"
               parent="menu_bl_afip_status_root"
               action="action_bl_afip_incident"
               sequence="20"
-              groups="base.group_user"/>
+              groups="-base.group_user,base.group_system"/>
 </odoo>

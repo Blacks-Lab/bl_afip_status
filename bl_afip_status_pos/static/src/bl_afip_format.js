@@ -22,7 +22,7 @@ export const BL_AFIP_LEVELS = {
     },
     error: {
         pill: _t("ARCA REVISAR"),
-        estado: _t("Error de configuración"),
+        estado: _t("ARCA responde con error"),
         message: _t(
             "El certificado o los datos de ARCA no son válidos. Avisale al administrador: se corrige en Ajustes → Módulos BlackLabs → Estado ARCA."
         ),

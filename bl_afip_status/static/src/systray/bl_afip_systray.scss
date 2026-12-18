@@ -224,6 +224,13 @@
     font-weight: 600;
 }
 
+// Rato lento: se factura igual, el aviso va en ámbar como la pastilla.
+.bl-afip-panel-slow {
+    margin-top: 4px;
+    color: #9a3412;
+    font-weight: 600;
+}
+
 .bl-afip-panel-footer {
     display: flex;
     align-items: center;
