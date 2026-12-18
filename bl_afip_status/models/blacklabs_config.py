@@ -1,15 +1,11 @@
 # -*- coding: utf-8 -*-
-"""Número y buscador de las tarjetas del ítem «BlackLabs» de Ajustes.
+"""Buscador de las tarjetas del ítem «BlackLabs» de Ajustes.
 
 BLOQUE FIJO: se copia textual en cada módulo.
 
-NÚMERO. El número no va escrito en la sección de cada módulo: sale del lugar que ocupa la tarjeta
-dentro del ítem. Todas las secciones cuelgan del ítem con la misma prioridad, y Odoo ordena las
-vistas heredadas por prioridad y después por id (`ir_ui_view.py`, `_get_inheriting_views`): el
-lugar es el orden en que se instaló cada módulo. El primero que se instaló muestra el 1, el
-segundo el 2. Si un módulo se desinstala, los que siguen se corren y no quedan huecos.
+El número y el lugar de cada tarjeta los pone models/blacklabs_orden.py.
 
-BUSCADOR. El buscador de Ajustes solo mira el título del recuadro y las opciones armadas con
+El buscador de Ajustes solo mira el título del recuadro y las opciones armadas con
 `<setting>` (`settings_block.js`, `searchable_setting.js`); las opciones de una tarjeta no lo son.
 MEDIDO: al buscar «Timeout» o «Redond» la tarjeta que tiene esa opción no aparecía; solo aparecía
 al buscar el nombre del módulo. Por eso cada recuadro del ítem recibe un `<setting>` que no se ve
@@ -17,8 +13,8 @@ al buscar el nombre del módulo. Por eso cada recuadro del ítem recibe un `<set
 nombre de una opción el recuadro queda a la vista, entero y con el texto resaltado. Sin buscar,
 la pantalla es la misma.
 
-Lo hacen todos los módulos y el resultado es el mismo: cada uno vuelve a contar desde 1, y el
-texto para buscar se agrega una sola vez por recuadro.
+Lo hacen todos los módulos y el resultado es el mismo: el texto para buscar se agrega una sola vez
+por recuadro.
 """
 from lxml import etree
 
@@ -26,12 +22,11 @@ from odoo import api, models
 
 from ..hooks import ITEM_NOMBRE
 
-TARJETAS = (
-    "//app[@name='%s']//*[contains(concat(' ', normalize-space(@class), ' '), ' cfg-num ')]" % ITEM_NOMBRE
-)
 RECUADROS = "//app[@name='%s']/block" % ITEM_NOMBRE
 BUSCAR_CLASE = "cfg-buscar"
 YA_TIENE = "./setting[contains(concat(' ', normalize-space(@class), ' '), ' %s ')]" % BUSCAR_CLASE
+# Sin los botones para cambiar de lugar: si no, buscar «lugar» mostraría todas las tarjetas.
+TEXTOS = ".//text()[not(ancestor::*[contains(@class, 'bl-mover')])]"
 
 
 def texto_para_buscar(recuadro):
@@ -41,7 +36,7 @@ def texto_para_buscar(recuadro):
     El cliente arma este texto como una plantilla de JavaScript: una barra invertida o un `${`
     escritos en una descripción romperían la pantalla entera de Ajustes, así que no pasan.
     """
-    textos = (" ".join(t.split()) for t in recuadro.itertext(etree.Element))
+    textos = (" ".join(t.split()) for t in recuadro.xpath(TEXTOS))
     textos = [t for t in textos if t and not t.isdigit()]
     return " · ".join(textos).replace("\\", " ").replace("${", "$ {")
 
@@ -53,8 +48,6 @@ class ResConfigSettings(models.TransientModel):
     def _get_view(self, view_id=None, view_type="form", **options):
         arch, view = super()._get_view(view_id, view_type, **options)
         if view_type == "form":
-            for lugar, tarjeta in enumerate(arch.xpath(TARJETAS), 1):
-                tarjeta.text = str(lugar)
             for recuadro in arch.xpath(RECUADROS):
                 if recuadro.xpath(YA_TIENE):
                     continue

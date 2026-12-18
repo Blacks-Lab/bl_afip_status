@@ -5,11 +5,11 @@ facturación electrónica, custodia de cada CAE y facturas en espera en el Punto
 
 ## Módulos incluidos
 
-- **bl_afip_status** (18.0.1.4.0): módulo principal. Estado de WSAA y WSFE, incidentes, pastilla en la barra superior,
-  freno de *Validar* con ARCA caído, custodia de CAE y búsqueda de comprobantes que ARCA autorizó y Odoo no tiene.
+- **bl_afip_status** (18.0.1.5.0): módulo principal. Estado de WSAA y WSFE, incidentes, pastilla en la barra superior,
+  freno de *Validar* con ARCA caído, custodia de CAE, búsqueda de comprobantes que ARCA autorizó y Odoo no tiene, y
+  consulta a ARCA al crear una orden de venta (si Ventas está instalado).
 - **bl_afip_status_pos** (18.0.1.1.0): complemento para el Punto de venta. Se instala solo si el Punto de venta está
   instalado; si el Punto de venta se instala después, se habilita automáticamente.
-- **bl_afip_status_sale**: puente opcional que consulta a ARCA al crear una orden de venta.
 
 ## Requisitos
 
@@ -64,7 +64,7 @@ En Ajustes, pestaña BlackLabs:
 | Con ARCA operativo, consultar cada | 5 min |
 | Con ARCA caído, volver a probar cada | 60 s |
 | Lento desde: empieza en (después se ajusta solo con los tiempos de los últimos 30 días) | 5 s |
-| Consultar a ARCA al crear una orden de venta (con el puente de Ventas) | sí |
+| Consultar a ARCA al crear una orden de venta | sí |
 | Qué hace la caja con ARCA caído | frenar |
 | Avisar al tocar *Pago* con ARCA caído | sí |
 | Las facturas en espera salen solas cuando ARCA vuelve | sí |

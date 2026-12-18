@@ -14,3 +14,5 @@ from . import account_journal
 from . import account_move
 from . import ir_websocket
 from . import res_config_settings
+from . import blacklabs_orden
+from . import venta_consulta_arca

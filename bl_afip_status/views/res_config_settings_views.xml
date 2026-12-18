@@ -3,7 +3,7 @@
     <!-- Sección del módulo dentro del ítem «BlackLabs» de Ajustes.
          Cuelga directo del ítem, por el id externo propio que anota hooks.py antes de que se cargue este archivo.
          Todas las secciones llevan la misma prioridad: el orden en pantalla es el de instalación, y de ese
-         orden sale el número de la tarjeta (models/blacklabs_config.py). El número no se escribe acá.
+         orden sale el número de la tarjeta, salvo que se cambie a mano (models/blacklabs_orden.py). El número no se escribe acá.
          Las opciones guardan su valor en parámetros del sistema (bl_afip_status.*): cambiar esta vista no los toca.
          La parte de la caja (debajo de la opción 2 y las opciones 8 y 9) la agrega el complemento de Punto de venta
          en los dos lugares marcados con id; sin él queda la nota «Punto de venta no está instalado». -->
@@ -14,7 +14,7 @@
         <field name="inherit_id" ref="bl_afip_status.blacklabs_config_app"/>
         <field name="arch" type="xml">
             <xpath expr="//app[@name='blacklabs_config']" position="inside">
-                <block title="BlackLabs - Estado ARCA" id="bl_afip_status_block" groups="base.group_system">
+                <block title="BlackLabs - Estado ARCA" id="bl_afip_status_block" data-bl-module="bl_afip_status" groups="base.group_system">
                     <div class="o_bl_afip_status_settings">
                         <div class="cfg-cab">
                             <span class="cfg-num"/>

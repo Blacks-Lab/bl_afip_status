@@ -5,14 +5,21 @@ from odoo import api, models
 _logger = logging.getLogger(__name__)
 
 
-class SaleOrder(models.Model):
-    _inherit = "sale.order"
+class Base(models.AbstractModel):
+    """Consulta ARCA al crear una venta.
+
+    El módulo no depende de Ventas: hay clientes que no la usan, y no se puede heredar un modelo que
+    no esté instalado. Por eso se escucha la creación en «base» y solo se actúa sobre `sale.order`.
+    """
+
+    _inherit = "base"
 
     @api.model_create_multi
     def create(self, vals_list):
-        orders = super().create(vals_list)
-        orders._bl_afip_probe_on_create()
-        return orders
+        records = super().create(vals_list)
+        if self._name == "sale.order":
+            records._bl_afip_probe_on_create()
+        return records
 
     def _bl_afip_probe_on_create(self):
         status_model = self.env["bl.afip.status"]
