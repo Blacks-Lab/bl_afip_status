@@ -44,41 +44,6 @@ patch(PosStore.prototype, {
         }
         this.blAfipReload();
         this.blAfipQueueReload();
-        this.blAfipConfigCheck(info);
-    },
-
-    // Caja mal configurada: solo avisa, la caja se usa igual. El aviso del diario viene con los datos de la
-    // caja; el del punto de venta se pregunta después de abrir, para no demorar la apertura.
-    async blAfipConfigCheck(info) {
-        if (info.warn_config === false) {
-            return;
-        }
-        if (info.config_warning) {
-            this._blAfipConfigNotify(info.config_warning);
-            return;
-        }
-        if (!info.afip_ws || !this.session?.id) {
-            return;
-        }
-        try {
-            const text = await this.env.services.orm.silent.call("pos.session", "bl_afip_check_pos_number", [
-                this.session.id,
-            ]);
-            if (text) {
-                this._blAfipConfigNotify(text);
-            }
-        } catch {
-            // Sin respuesta no hay aviso: la caja sigue igual.
-        }
-    },
-
-    _blAfipConfigNotify(text) {
-        this.notification.add(text, {
-            title: _t("Caja mal configurada"),
-            type: "warning",
-            sticky: true,
-            className: "bl-afip-pos-toast bl-afip-pos-toast-mal",
-        });
     },
 
     get blAfipService() {

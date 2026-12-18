@@ -37,12 +37,35 @@
                         <div class="cfg-op-num">9</div>
                         <div class="cfg-op-cuerpo">
                             <div class="cfg-op-linea">
-                                <div class="cfg-op-tit">Avisar al abrir una caja mal configurada</div>
+                                <div class="cfg-op-tit">Avisar en Ajustes si una caja está mal configurada</div>
                                 <field name="bl_afip_pos_warn_config" widget="boolean_toggle" options="{'autosave': False}"/>
                             </div>
-                            <div class="cfg-op-ayuda">Diario que no es electrónico o punto de venta sin dar de alta en ARCA. Solo avisa: la caja se abre igual.</div>
+                            <div class="cfg-op-ayuda">Arriba de los Ajustes del Punto de venta, junto al nombre de la caja: diario que no es electrónico o punto de venta sin dar de alta en ARCA. Solo avisa: en la caja no sale nada y se vende igual.</div>
                         </div>
                     </div>
+                </div>
+            </xpath>
+        </field>
+    </record>
+
+    <!-- Advertencia de caja mal configurada: arriba de los Ajustes del Punto de venta, justo después del nombre de la
+         caja elegida, con los colores de advertencia de Odoo, «Descartar aviso» y un link directo al diario. Nunca en
+         la caja: el aviso es para el administrador, no para quien vende. -->
+    <record id="res_config_settings_view_form_bl_afip_status_pos_aviso" model="ir.ui.view">
+        <field name="name">res.config.settings.view.form.blacklabs.bl_afip_status_pos.aviso</field>
+        <field name="model">res.config.settings</field>
+        <field name="inherit_id" ref="point_of_sale.res_config_settings_view_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//app[@name='point_of_sale']/setting[@type='header']" position="after">
+                <div class="o_notification_alert alert alert-warning mt-1 mb-0 bl-afip-cfg-aviso" role="alert"
+                     invisible="not pos_config_id or not bl_afip_cfg_warning">
+                    <strong>Caja mal configurada. </strong>
+                    <field name="bl_afip_cfg_warning" readonly="1"/>
+                    <span class="ms-3 text-nowrap">
+                        <button name="bl_afip_cfg_open_journal" type="object" class="btn btn-link p-0 align-baseline">Revisar el diario</button>
+                        <span class="mx-2">·</span>
+                        <button name="bl_afip_cfg_dismiss" type="object" class="btn btn-link p-0 align-baseline">Descartar aviso</button>
+                    </span>
                 </div>
             </xpath>
         </field>
